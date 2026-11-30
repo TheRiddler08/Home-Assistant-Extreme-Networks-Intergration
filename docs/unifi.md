@@ -43,10 +43,24 @@ All devices of one controller share one login and one read of the controller per
   removing networks and the client limit stay in the controller for now.
 - **Disconnect a client** (`cmd/stamgr kick-sta`) and **restart** a device.
 
+## Network setup
+
+UniFi access points and switches take part in the Setup tab. UniFi settings are site-wide, so
+the setup is applied **once per controller** (by the first of its devices; the review says which)
+and the controller pushes it to every UniFi device:
+
+| What | Controller API | Notes |
+| --- | --- | --- |
+| Networks | `rest/networkconf`, `purpose: vlan-only`, named `<network> (HA)` | The router (OpenWrt, OPNsense or your own) does addresses, DHCP and firewall. A network that already has that VLAN ID is used as it is and never removed. |
+| Wi-Fi networks | `rest/wlanconf` | Password, bands, hidden name, client isolation (`l2_isolation`), WPA2 / WPA2+WPA3 / WPA3. For all access points (the *All APs* group). |
+| Per-device keys | `private_preshared_keys` on the Wi-Fi network | Each key with its own network (VLAN). Adding, revoking and rotating keys updates the controller straight away. UniFi doesn't tie a key to a MAC address. |
+| Switch ports | a port profile `<network> (HA)` (`rest/portconf`, native network) and the switch's `port_overrides` | Ports listed for devices in a network get that profile; ports that leave the setup go back to their default. Trunk ports need nothing: UniFi ports carry every network by default. |
+
+Only objects Home Assistant made (their IDs are remembered) are changed or removed. A Wi-Fi
+network name that already exists in the controller is refused, not taken over. If a step
+fails, what that apply created is removed again. Not set on UniFi: the client limit.
+
 ## Not (yet) with UniFi
 
-- The **network setup** (Setup tab) doesn't change UniFi devices yet. Networks (VLANs),
-  Wi-Fi networks with per-device keys (UniFi supports them as *private pre-shared keys*) and
-  switch port profiles are the next step; see the [roadmap](roadmap.md).
 - **Port speed**, **backups** (the controller keeps the configuration and its own backups),
   UniFi gateways, and `run_show_command`.

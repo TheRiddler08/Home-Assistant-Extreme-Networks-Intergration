@@ -304,3 +304,142 @@ async def test_unifi_add_flow(hass: HomeAssistant, controller) -> None:
         result["flow_id"], {"host": "192.168.1.1", "username": "ha", "password": "bad"}
     )
     assert result["errors"] == {"base": "invalid_auth"}
+
+
+class SetupController(FakeController):
+    """Keeps networks, Wi-Fi networks, port profiles and port overrides like a controller would."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tables: dict[str, dict[str, dict]] = {
+            "rest/networkconf": {"lan": {"_id": "lan", "name": "Default", "purpose": "corporate", "vlan_enabled": False},
+                                 "own30": {"_id": "own30", "name": "My IoT", "purpose": "vlan-only", "vlan_enabled": True, "vlan": 30}},
+            "rest/wlanconf": {"w1": {"_id": "w1", "name": "home-old"}},
+            "rest/portconf": {"all": {"_id": "all", "name": "All"}},
+            "rest/usergroup": {"ug": {"_id": "ug", "name": "Default", "attr_hidden_id": "Default"}},
+        }  # fmt: skip
+        self.devices = fx("stat_device.json")
+        self.ids = 0
+        self.fail_on: str | None = None
+
+    async def request(self, controller, method, path, payload=None, v2=False):
+        self.calls.append((method, path, payload))
+        if v2 and path == "apgroups":
+            return [{"_id": "apg", "name": "All APs", "attr_hidden_id": "default"}]
+        if self.fail_on and path.startswith(self.fail_on) and method == "POST":
+            raise uf.UniFiError(f"The UniFi controller refused {path}: api.err.Invalid")
+        base, _, item = path.rpartition("/") if path.count("/") >= 2 else (path, "", "")
+        if path in ("stat/device", "stat/sta", "rest/wlanconf") and method == "GET" and path != "rest/wlanconf":
+            return self.devices if path == "stat/device" else fx("stat_sta.json")
+        if base == "rest/device" and method == "PUT":
+            next(d for d in self.devices if d["_id"] == item)["port_overrides"] = payload["port_overrides"]
+            return []
+        table = self.tables.get(path if method in ("GET", "POST") else base)
+        if table is None:
+            return []
+        if method == "GET":
+            return list(table.values())
+        if method == "POST":
+            self.ids += 1
+            new = {"_id": f"n{self.ids}", **payload}
+            table[new["_id"]] = new
+            return [new]
+        if method == "PUT":
+            table[item].update(payload)
+            return [table[item]]
+        if method == "DELETE":
+            table.pop(item)
+            return []
+        return []
+
+
+@pytest.fixture
+def setup_controller():
+    fake = SetupController()
+    uf._CONTROLLERS.clear()  # noqa: SLF001
+
+    async def request(self, method, path, payload=None, *, v2=False):
+        return await fake.request(self, method, path, payload, v2)
+
+    with patch.object(uf.UniFiController, "request", request):
+        yield fake
+
+
+@needs_ha
+async def test_unifi_network_setup(hass: HomeAssistant, setup_controller) -> None:
+    from custom_components.aerohive_local.plan import get_plan
+
+    ap = await _add(hass, "f4:92:bf:00:00:01", "Living room AP")
+    sw = await _add(hass, "74:83:c2:00:00:02", "Office switch")
+    manager = get_plan(hass)
+    plan = {
+        "networks": [
+            {"id": "iot", "name": "IoT", "vlan": 30, "subnet": "10.15.19.1/24", "switch_ports": {sw.entry_id: "2-3"}},
+            {"id": "home", "name": "Home", "vlan": 50, "subnet": "10.40.33.1/24"},
+        ],
+        "wifi": [
+            {"id": "home", "ssid": "home", "network": "home", "security": "ppsk", "bands": ["2.4 GHz", "5 GHz"]},
+            {"id": "guest", "ssid": "Guest Wifi", "network": "iot", "security": "wpa2_wpa3", "bands": ["5 GHz"], "isolate": True, "hidden": True},
+        ],
+        "devices": {"router": None},
+    }
+    assert await manager.async_save_plan(plan, {"wifi:guest": "guest-pass-1"}) == []
+    roles = {d["entry_id"]: d["role"] for d in manager.devices()}
+    assert roles[ap.entry_id] == "ap" and roles[sw.entry_id] == "switch"
+    preview = {d["entry_id"]: d for d in manager.preview()["devices"]}
+    leader, other = sorted([ap.entry_id, sw.entry_id])
+    assert any("network Home (HA): VLAN 50" in c for c in preview[leader]["commands"])
+    assert "applied for the whole UniFi controller" in preview[other]["commands"][0]
+
+    added = await manager.async_add_key(name="TV", wifi="home", network="iot")
+    results = await manager.async_apply()
+    assert all(r["ok"] for r in results), results
+    t = setup_controller.tables
+    nets = {n["name"]: n for n in t["rest/networkconf"].values()}
+    assert "Home (HA)" in nets and nets["Home (HA)"]["purpose"] == "vlan-only" and nets["Home (HA)"]["vlan"] == 50
+    assert "IoT (HA)" not in nets  # VLAN 30 already existed ("My IoT"): used as it is
+    wlans = {w["name"]: w for w in t["rest/wlanconf"].values()}
+    home = wlans["home"]
+    assert home["private_preshared_keys_enabled"] and home["networkconf_id"] == nets["Home (HA)"]["_id"]
+    tv_key = manager.secret(f"key:{added['id']}")
+    assert {"password": tv_key, "networkconf_id": "own30"} in home["private_preshared_keys"]
+    assert home["usergroup_id"] == "ug" and home["ap_group_ids"] == ["apg"]
+    guest = wlans["Guest Wifi"]
+    assert (guest["wlan_band"], guest["hide_ssid"], guest["l2_isolation"], guest["wpa3_transition"], guest["x_passphrase"]) == ("5g", True, True, True, "guest-pass-1")
+    assert "home-old" in wlans  # yours stay
+    profile = next(p for p in t["rest/portconf"].values() if p["name"] == "IoT (HA)")
+    assert profile["native_networkconf_id"] == "own30"
+    switch = next(d for d in setup_controller.devices if d["mac"] == "74:83:c2:00:00:02")
+    assert {"port_idx": 3, "portconf_id": profile["_id"]} in switch["port_overrides"]
+    assert {"port_idx": 2, "name": "Camera", "poe_mode": "auto", "portconf_id": profile["_id"]} in switch["port_overrides"]
+    assert not any("password" in str(r.get("error")) for r in results)
+
+    # Revoking a key updates the controller's Wi-Fi network (once).
+    await manager.async_revoke_key(added["id"])
+    assert t["rest/wlanconf"][home["_id"]]["private_preshared_keys"] == []
+
+    # Networks, Wi-Fi and ports leaving the setup are removed; yours stay.
+    plan["networks"] = plan["networks"][:1]
+    plan["networks"][0]["switch_ports"] = {}
+    plan["wifi"] = plan["wifi"][1:]
+    await manager.async_save_plan(plan, {})
+    results = await manager.async_apply()
+    assert all(r["ok"] for r in results), results
+    assert {n["name"] for n in t["rest/networkconf"].values()} == {"Default", "My IoT"}
+    assert {w["name"] for w in t["rest/wlanconf"].values()} == {"home-old", "Guest Wifi"}
+    assert {p["name"] for p in t["rest/portconf"].values()} == {"All"}
+    assert all("portconf_id" not in o for o in switch["port_overrides"])
+
+    # A Wi-Fi name you made in the controller isn't taken over; a refused step is undone.
+    plan["wifi"].append({"id": "old", "ssid": "home-old", "network": "iot", "security": "open"})
+    await manager.async_save_plan(plan, {})
+    results = await manager.async_apply()
+    assert "already exists in the UniFi controller" in next(r["error"] for r in results if r["error"])
+    plan["wifi"] = plan["wifi"][:1]
+    plan["networks"].append({"id": "cams", "name": "Cams", "vlan": 60, "subnet": "10.60.0.1/24"})
+    plan["wifi"].append({"id": "cams", "ssid": "Cams", "network": "cams", "security": "open"})
+    await manager.async_save_plan(plan, {})
+    setup_controller.fail_on = "rest/wlanconf"
+    results = await manager.async_apply()
+    assert "removed again" in next(r["error"] for r in results if r["error"])
+    assert "Cams (HA)" not in {n["name"] for n in t["rest/networkconf"].values()}

@@ -437,12 +437,14 @@ class UniFiController:
             f"{self.host} doesn't answer like a UniFi Network controller (HTTP {status})"
         )
 
-    async def request(self, method: str, path: str, payload: Any = None) -> Any:
-        """``path`` below ``api/s/<site>/``, e.g. ``stat/device``. Returns the ``data`` list."""
+    async def request(self, method: str, path: str, payload: Any = None, *, v2: bool = False) -> Any:
+        """``path`` below ``api/s/<site>/``, e.g. ``stat/device`` (or below ``v2/api/site/<site>/``
+        with ``v2``). Returns the ``data`` list (v2: the whole answer)."""
         for attempt in (1, 2):
             if self._prefix is None:
                 await self.login()
-            url = f"{self._root}{self._prefix}/api/s/{self.site}/{path.lstrip('/')}"
+            base = f"v2/api/site/{self.site}" if v2 else f"api/s/{self.site}"
+            url = f"{self._root}{self._prefix}/{base}/{path.lstrip('/')}"
             status, body, _ = await self._raw(method, url, payload)
             if status == 401 and attempt == 1:
                 self._prefix, self._csrf = None, None  # session expired: log in again

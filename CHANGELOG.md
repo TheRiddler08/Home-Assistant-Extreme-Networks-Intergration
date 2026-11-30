@@ -3,6 +3,16 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.25.0] - 2026-11-30
+
+### Added
+- **UniFi in the network setup (preview).** UniFi access points and switches get the networks
+  (VLAN-only networks), Wi-Fi networks (password, bands, hidden, isolation, WPA2/WPA3) with
+  per-device keys as private pre-shared keys, and switch access ports (a port profile per
+  network), applied once per controller. Keys added, revoked or rotated update the controller
+  straight away. Only what Home Assistant made is changed; a failed step is undone.
+  [Details](docs/unifi.md#network-setup)
+
 ## [0.24.0] - 2026-11-26
 
 ### Added

@@ -37,6 +37,7 @@ from . import commands
 from . import netplan
 from . import opnsense_setup
 from . import router_extras
+from . import unifi_setup
 from . import portal
 from . import portal_server
 from . import qr
@@ -260,6 +261,11 @@ class PlanManager:
             return ROLE_AP if data.is_wireless and ap_ok else ROLE_NONE
         if coordinator.is_opnsense:
             return ROLE_ROUTER if entry_id == plan["devices"].get("router") else ROLE_NONE
+        if coordinator.is_unifi:
+            kind = data.version.raw.get("unifi_type")
+            if kind == "usw":
+                return ROLE_SWITCH
+            return ROLE_AP if kind == "uap" and ap_ok else ROLE_NONE
         if data.cli in (commands.DIALECT_EXOS, commands.DIALECT_SWITCH):
             return ROLE_SWITCH
         if data.cli == commands.DIALECT_HIVEOS and data.is_wireless and ap_ok:
@@ -277,7 +283,7 @@ class PlanManager:
             elif data is not None and data.cli == commands.DIALECT_HIVEOS and not data.is_wireless:
                 note = "No Wi-Fi radios"
             elif c.is_unifi:
-                note = "UniFi: set up from its UniFi controller for now; the network setup can't change UniFi devices yet"
+                note = "UniFi: applied through its UniFi controller (assumed API, check the review)"
             result.append(
                 {
                     "entry_id": c.config_entry.entry_id,
@@ -332,6 +338,8 @@ class PlanManager:
         if role == ROLE_NONE:
             return role, netplan.DevicePlan()
         try:
+            if coordinator.is_unifi:
+                return role, self._unifi_preview(coordinator, plan)
             if coordinator.is_opnsense:
                 return role, self._opnsense_preview(plan)
             if coordinator.is_openwrt:
@@ -361,6 +369,37 @@ class PlanManager:
             result = netplan.DevicePlan()
             result.errors.append(str(err))
             return role, result
+
+    def _unifi_group(self, coordinator: AerohiveCoordinator, plan: dict[str, Any]) -> tuple[str, AerohiveCoordinator, dict[str, tuple[str, str]]]:
+        """(controller key, the device that applies for the controller, its switches: entry id -> (name, MAC))."""
+        controller = coordinator.client.controller  # type: ignore[attr-defined]
+        key = unifi_setup.controller_key(controller.host, controller.site)
+        members = sorted(
+            (c for c in _coordinators(self.hass) if c.is_unifi and c.data is not None and self.role(c, plan) != ROLE_NONE
+             and unifi_setup.controller_key(c.client.controller.host, c.client.controller.site) == key),  # type: ignore[attr-defined]
+            key=lambda c: c.config_entry.entry_id,
+        )  # fmt: skip
+        switches = {
+            c.config_entry.entry_id: ((c.data.hostname or c.config_entry.title), c.client.mac)  # type: ignore[attr-defined]
+            for c in members if self.role(c, plan) == ROLE_SWITCH
+        }
+        return key, (members[0] if members else coordinator), switches
+
+    def _unifi_preview(self, coordinator: AerohiveCoordinator, plan: dict[str, Any]) -> netplan.DevicePlan:
+        out = netplan.DevicePlan()
+        key, leader, switches = self._unifi_group(coordinator, plan)
+        if leader is not coordinator:
+            out.commands.append(f"applied for the whole UniFi controller with {leader.data.hostname or leader.config_entry.title}")
+            return out
+        out.commands = unifi_setup.describe(plan, switches, self.secret)
+        out.warnings.append(
+            "UniFi: applied once for the whole controller site, and pushed by the controller to every UniFi device. "
+            "The controller's API is used as its web page uses it; not yet confirmed on a real controller"
+        )
+        for wifi in plan["wifi"]:
+            if wifi.get("max_clients"):
+                out.warnings.append(f"{wifi['ssid']}: the client limit isn't set on UniFi")
+        return out
 
     @staticmethod
     def _opnsense_preview(plan: dict[str, Any]) -> netplan.DevicePlan:
@@ -454,6 +493,24 @@ class PlanManager:
                 result["error"] = "; ".join(failed) + (f" (done: {', '.join(done)})" if done else "")
                 return result
             result["ok"] = True
+            return result
+        if coordinator.is_unifi:
+            key, leader, switches = self._unifi_group(coordinator, plan)
+            if leader is not coordinator:
+                result.update(ok=True, done=[f"applied with {leader.data.hostname or leader.config_entry.title}"])
+                return result
+            try:
+                done, notes, managed = await unifi_setup.async_apply(
+                    coordinator.client.controller,  # type: ignore[attr-defined]
+                    plan, self.secret, {e: mac for e, (_, mac) in switches.items()}, self.managed.get(key, {}), dt_util.utcnow(),
+                    wireless_only=wireless_only,
+                )  # fmt: skip
+            except unifi_setup.SetupError as err:
+                result["error"] = self._scrub(f"UniFi controller: {err}. What this apply added was removed again.", built.secrets)
+                return result
+            self.managed[key] = managed
+            await coordinator.async_request_refresh()
+            result.update(ok=True, done=done + [f"note: {n}" for n in notes])
             return result
         if coordinator.is_opnsense:
             try:
@@ -799,10 +856,16 @@ class PlanManager:
             return []
         if not any(w["id"] in wifi_ids and w["security"] == "ppsk" for w in self.applied["wifi"]):
             return []
-        return [
+        targets = [
             c for c in _coordinators(self.hass)
             if c.is_openwrt and c.data is not None and c.data.is_wireless and self.role(c, self.applied) != ROLE_NONE
         ]
+        leaders: dict[str, AerohiveCoordinator] = {}
+        for c in _coordinators(self.hass):  # UniFi keeps keys on the controller: one update per controller
+            if c.is_unifi and c.data is not None and self.role(c, self.applied) != ROLE_NONE:
+                key, leader, _ = self._unifi_group(c, self.applied)
+                leaders[key] = leader
+        return targets + list(leaders.values())
 
     async def _async_push_keys(self, coordinators: list[AerohiveCoordinator]) -> list[dict[str, Any]]:
         """Send the current keys to devices using the layout as last applied."""
