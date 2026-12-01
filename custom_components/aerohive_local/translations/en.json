@@ -763,6 +763,20 @@
           "description": "The device's MAC address."
         }
       }
+    },
+    "shutdown": {
+      "name": "Shut down",
+      "description": "Power the device off safely, e.g. before a UPS runs flat (OpenWrt and OPNsense). It stays off until it's powered on again.",
+      "fields": {
+        "device_id": {
+          "name": "Device",
+          "description": "The device to shut down."
+        },
+        "confirm": {
+          "name": "Confirm",
+          "description": "Must be on to shut down."
+        }
+      }
     }
   },
   "issues": {

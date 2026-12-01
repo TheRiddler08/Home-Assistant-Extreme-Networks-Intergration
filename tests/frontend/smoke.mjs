@@ -335,6 +335,24 @@ check(((await panel().locator('#client-results tr[data-client-mac="02:00:00:04:0
 const extraCalls = await page.evaluate(() => window.serviceCalls.filter((c) => ["plan/fixed_ip", "plan/block", "plan/forwards"].includes(c.service)).map((c) => c.data));
 const byType = (t) => extraCalls.find((c) => c.type === `aerohive_local/${t}`) || {};
 check(extraCalls.length === 3 && byType("plan/block").minutes === 60 && byType("plan/fixed_ip").ip === "192.168.9.41" && byType("plan/forwards").forwards[0].port === "443", `extras calls: ${JSON.stringify(extraCalls)}`);
+
+// Power protection: choose the UPS sensors and the OPNsense router, then save.
+await panel().locator('[data-action="tab"][data-tab="setup"]').click();
+await page.waitForTimeout(300);
+await panel().locator('[data-action="plan-power-edit"]').click();
+await page.waitForTimeout(200);
+await panel().locator('.dialog label.toggle:has(input[data-field="enabled"])').click();
+await panel().locator("#pw-charge_entity").selectOption("sensor.w150_battery_charge");
+await panel().locator("#pw-status_entity").selectOption("sensor.w150_status_data");
+await panel().locator('.dialog input[data-field="devices"][value="opnsense"]').check();
+await panel().locator('.dialog label.toggle:has(input[data-field="ha_host"])').click();
+await panel().locator('[data-action="plan-power-save"]').click();
+await page.waitForTimeout(800);
+const powerCard = (await panel().locator(".content").textContent()) || "";
+check(powerCard.includes("On battery") && powerCard.includes("87%") && powerCard.includes("shut down opnsense, then shut down Home Assistant"), "the power protection card shows the UPS and the plan");
+const powerCall = (await page.evaluate(() => window.serviceCalls.filter((c) => c.service === "plan/power").map((c) => c.data)))[0] || {};
+check(powerCall.power && powerCall.power.charge_entity === "sensor.w150_battery_charge" && powerCall.power.devices[0] === "opnsense" && powerCall.power.ha_host === true, `power call: ${JSON.stringify(powerCall)}`);
+await page.screenshot({ path: process.env.SHOT_DIR ? `${process.env.SHOT_DIR}/power-card.png` : "/dev/null" }).catch(() => {});
 await page.close();
 page = await open("?view=panel&path=setup&admin=0");
 check(((await panel().locator(".content").textContent()) || "").includes("Only administrators"), "non-admins can't see the setup");

@@ -321,6 +321,11 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
             raise ServiceValidationError("Set confirm: true to reboot the device")
         await coordinator_for(call).async_reboot(call.data.get("save_changes"))
 
+    async def shutdown(call: ServiceCall) -> None:
+        if not call.data["confirm"]:
+            raise ServiceValidationError("Set confirm: true to shut the device down")
+        await coordinator_for(call).async_power_off()
+
     async def refresh(call: ServiceCall) -> None:
         if call.data.get(ATTR_DEVICE_ID):
             await coordinator_for(call).async_refresh_now()
@@ -341,6 +346,9 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.services.async_register(DOMAIN, "set_poe", set_poe, SET_POE_SCHEMA)
     hass.services.async_register(DOMAIN, "set_port_description", set_port_description, PORT_DESCRIPTION_SCHEMA)
     hass.services.async_register(DOMAIN, "reboot", reboot, REBOOT_SCHEMA)
+    hass.services.async_register(
+        DOMAIN, "shutdown", shutdown, vol.Schema({vol.Required(ATTR_DEVICE_ID): cv.string, vol.Required("confirm"): cv.boolean})
+    )
 
     async def backup_config(call: ServiceCall) -> ServiceResponse:
         return await coordinator_for(call).async_backup_config()

@@ -38,7 +38,7 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_wifi_create)
     websocket_api.async_register_command(hass, ws_wifi_delete)
     websocket_api.async_register_command(hass, ws_wifi_timer_cancel)
-    for command in (ws_plan_get, ws_plan_save, ws_plan_preview, ws_plan_apply, ws_plan_reveal, ws_plan_template, ws_key_add, ws_key_revoke, ws_onboard_approve, ws_onboard_decline, ws_portal_preview, ws_portal_template, ws_key_rotate, ws_key_rotate_finish, ws_key_rotate_cancel, ws_client_rename, ws_fixed_ip, ws_fixed_ip_remove, ws_block, ws_unblock, ws_forwards):
+    for command in (ws_plan_get, ws_plan_save, ws_plan_preview, ws_plan_apply, ws_plan_reveal, ws_plan_template, ws_key_add, ws_key_revoke, ws_onboard_approve, ws_onboard_decline, ws_portal_preview, ws_portal_template, ws_key_rotate, ws_key_rotate_finish, ws_key_rotate_cancel, ws_client_rename, ws_fixed_ip, ws_fixed_ip_remove, ws_block, ws_unblock, ws_forwards, ws_power):
         websocket_api.async_register_command(hass, command)
 
 
@@ -486,3 +486,16 @@ ws_forwards = websocket_api.websocket_command(
         ],
     }
 )(websocket_api.require_admin(websocket_api.async_response(_extras_call("async_save_forwards"))))
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/plan/power", vol.Required("power"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_power(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
+    manager = plan_mod.get_plan(hass)
+
+    async def run() -> dict[str, Any]:
+        await manager.async_save_power(msg["power"], _user(connection))
+        return manager.state()
+
+    await _plan_call(connection, msg, run())

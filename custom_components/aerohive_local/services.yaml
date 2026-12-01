@@ -235,6 +235,18 @@ reboot:
       selector:
         boolean:
 
+shutdown:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: aerohive_local
+    confirm:
+      required: true
+      selector:
+        boolean:
+
 backup_config:
   fields:
     device_id:

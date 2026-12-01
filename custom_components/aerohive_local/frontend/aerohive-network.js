@@ -2759,6 +2759,7 @@ const SetupMixin = {
         ${this._setupOnboardingCard(plan, st)}
         ${this._setupDevicesCard(plan, st)}
         ${this._setupForwardsCard(st)}
+        ${this._setupPowerCard(st)}
         ${this._setupActivityCard(st)}
       </div>`;
   },
@@ -2864,6 +2865,57 @@ const SetupMixin = {
         : `<p class="muted">${plan.devices.router ? "Open a port on your internet address to a device at home, e.g. a game console or a web server." : "Choose your router under Devices first."}</p>`}
       <p class="muted" style="font-size:12px;margin:10px 0 0">Saved on the router straight away. Fixed IPs and blocked devices are in each device's dialog (Clients tab).</p>
     </div>`;
+  },
+
+  _setupPowerCard(st) {
+    const settings = st.plan.power || {};
+    const power = st.power || { state: "ok", reading: {}, steps_planned: [] };
+    const r = power.reading || {};
+    const label = { ok: "On mains power", on_battery: "On battery", shutting_down: "Shutting down", shut_down: "Devices shut down" }[power.state] || power.state;
+    const chip = power.state === "ok" ? "ok" : power.state === "on_battery" ? "warn" : "bad";
+    return `<div class="card panel-card"><div class="card-head"><h2 class="grow">Power protection (UPS)</h2>
+        <button class="btn" data-action="plan-power-edit">${icon("edit")}Settings</button></div>
+      ${settings.enabled ? `<p><span class="chip ${chip}">${esc(label)}</span>${r.charge != null ? ` <strong>${esc(Math.round(r.charge))}%</strong>` : ""}${r.runtime_min != null ? ` · ${esc(Math.round(r.runtime_min))} min left` : ""}${r.status ? ` <span class="muted">(${esc(r.status)})</span>` : ""}</p>
+        <p class="muted" style="font-size:13px">On battery at ${esc(settings.min_charge)}%${settings.runtime_entity ? ` or ${esc(settings.min_runtime)} minutes left` : ""}: ${power.steps_planned.length ? esc(power.steps_planned.join(", then ")) : "nothing chosen"}.</p>
+        ${(power.steps || []).length ? `<p class="muted" style="font-size:12px">Last shutdown: ${esc(power.steps.join("; "))}</p>` : ""}`
+        : `<p class="muted">Shut the router and other devices down safely before the UPS runs flat. Needs the UPS in Home Assistant, e.g. with the Network UPS Tools (NUT) integration.</p>`}
+    </div>`;
+  },
+
+  _planPowerDialog(d) {
+    const st = this._setupState().state;
+    const f = (d.form = d.form || { ...(st.plan.power || {}) });
+    const sensors = Object.values((this._hass && this._hass.states) || {}).filter((e) => e.entity_id.startsWith("sensor."));
+    const pick = (field, filter, hint) => {
+      const list = sensors.filter(filter);
+      const current = f[field] || "";
+      return `<select id="pw-${field}" class="plan-select" data-field="${field}"><option value="">${hint}</option>
+        ${(current && !list.some((e) => e.entity_id === current) ? [{ entity_id: current, attributes: {} }] : []).concat(list).map((e) => `<option value="${esc(e.entity_id)}" ${current === e.entity_id ? "selected" : ""}>${esc(e.attributes.friendly_name || e.entity_id)} (${esc(e.entity_id)})</option>`).join("")}</select>`;
+    };
+    const devices = st.devices.filter((x) => x.can_shut_down);
+    const chosen = new Set(f.devices || []);
+    const busy = this._isBusy("plan-power");
+    return `<div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+      ${this._dlgHead("Power protection (UPS)", "Shut devices down before the UPS runs flat")}
+      <div class="form-row"><label class="toggle"><input type="checkbox" data-field="enabled" ${f.enabled ? "checked" : ""}><span class="track"></span><span>On</span></label></div>
+      <div class="form-row"><label class="section-title" for="pw-charge_entity">UPS battery charge</label>
+        ${pick("charge_entity", (e) => e.attributes.unit_of_measurement === "%" && (e.attributes.device_class === "battery" || /charge|battery/i.test(e.entity_id)), "Choose a sensor")}</div>
+      <div class="form-row"><label class="section-title" for="pw-status_entity">UPS status (on battery or not)</label>
+        ${pick("status_entity", (e) => /status/i.test(e.entity_id), "None: a charge below 100% means on battery")}
+        <div class="hint">With NUT: the <em>Status Data</em> sensor (e.g. <span class="mono">OL</span>, <span class="mono">OB LB</span>).</div></div>
+      <div class="form-row"><label class="section-title" for="pw-runtime_entity">Runtime left (optional)</label>
+        ${pick("runtime_entity", (e) => /runtime/i.test(e.entity_id) || e.attributes.device_class === "duration", "None")}</div>
+      <div class="three">
+        ${this._textRow("pw-min-charge", "Shut down at (%)", "min_charge", f.min_charge ?? 25, { type: "number", min: 5 })}
+        ${this._textRow("pw-min-runtime", "or minutes left", "min_runtime", f.min_runtime ?? 5, { type: "number", min: 1 })}
+        ${this._textRow("pw-delay", "Seconds between devices", "delay", f.delay ?? 30, { type: "number", min: 0 })}
+      </div>
+      <div class="form-row"><span class="section-title">Shut down, in this order</span><div class="checks">
+        ${devices.length ? devices.map((x) => `<label><input type="checkbox" data-field="devices" data-multi value="${esc(x.entry_id)}" ${chosen.has(x.entry_id) ? "checked" : ""}>${esc(x.name)} <span class="muted">(${esc(x.kind === "opnsense" ? "OPNsense" : "OpenWrt")})</span></label>`).join("") : '<span class="muted">No OpenWrt or OPNsense device added</span>'}</div></div>
+      <div class="form-row"><label class="toggle"><input type="checkbox" data-field="ha_host" ${f.ha_host ? "checked" : ""}><span class="track"></span><span>Then Home Assistant's own machine (Home Assistant OS)</span></label></div>
+      <div class="hint">A device that's shut down stays off until it's powered on again, unless the UPS cuts and restores its power.</div>
+      <div class="dlg-actions"><button class="btn" data-action="close">Cancel</button>
+        <button class="btn primary" data-action="plan-power-save" ${busy ? "disabled" : ""}>${icon("check")}${busy ? "Saving…" : "Save"}</button></div></div>`;
   },
 
   _planForwardDialog(d) {
@@ -3175,6 +3227,7 @@ const SetupMixin = {
     if (d.type === "plan-rotate") return this._planRotateDialog(d);
     if (d.type === "plan-rules") return this._planRulesDialog(d);
     if (d.type === "plan-fwd") return this._planForwardDialog(d);
+    if (d.type === "plan-power") return this._planPowerDialog(d);
     return "";
   },
 
@@ -3452,6 +3505,26 @@ const SetupMixin = {
         if (s.dirty) return this._toast("Save the setup first", true);
         this._openDialog({ type: "plan-key-add", focus: "#key-name" });
         break;
+      case "plan-power-edit":
+        this._dialog = { type: "plan-power", focus: "#pw-charge_entity" };
+        this._render();
+        break;
+      case "plan-power-save": {
+        const f = d.form || {};
+        const num = (v, fallback) => (Number.isFinite(Number(v)) && v !== "" ? Number(v) : fallback);
+        const payload = {
+          enabled: Boolean(f.enabled), charge_entity: f.charge_entity || null, status_entity: f.status_entity || null,
+          runtime_entity: f.runtime_entity || null, min_charge: num(f.min_charge, 25), min_runtime: num(f.min_runtime, 5),
+          delay: num(f.delay, 30), devices: f.devices || [], ha_host: Boolean(f.ha_host),
+        };
+        this._setupWs({ type: `${DOMAIN}/plan/power`, power: payload }, "plan-power").then((result) => {
+          if (!result) return;
+          this._setupTake(result);
+          this._toast(payload.enabled ? "Power protection is on" : "Power protection is off");
+          this._closeDialog();
+        });
+        break;
+      }
       case "plan-fwd-add":
         this._dialog = { type: "plan-fwd", index: null, form: { protocol: "tcp", enabled: true }, focus: "#fwd-name" };
         this._render();

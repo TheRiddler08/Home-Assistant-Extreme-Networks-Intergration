@@ -28,6 +28,7 @@ from typing import Any
 
 from . import portal as portal_mod
 from . import router_extras
+from . import power as power_mod
 from .commands import InvalidArgument, quote, validate_psk, validate_radio, validate_ssid_name
 
 SECURITY = ("wpa2", "wpa2_wpa3", "wpa3", "open", "ppsk")
@@ -57,6 +58,7 @@ def empty_plan() -> dict[str, Any]:
         "reservations": [],  # fixed IPs: {"mac", "ip", "name"} (router_extras)
         "blocked": [],  # {"mac", "name", "until"}
         "forwards": [],  # port forwards: {"id", "name", "protocol", "port", "to_ip", "to_port", "enabled"}
+        "power": dict(power_mod.DEFAULTS),  # UPS power protection (applied on its own)
     }
 
 
@@ -86,6 +88,7 @@ def normalize(plan: dict[str, Any] | None) -> dict[str, Any]:
         result[key] = [dict(item) for item in plan.get(key) or [] if isinstance(item, dict)]
     devices = plan.get("devices") or {}
     result["devices"].update({k: v for k, v in devices.items() if k in result["devices"]})
+    result["power"] = power_mod.normalize(plan.get("power"))
     onboarding = plan.get("onboarding") or {}
     result["onboarding"].update({k: v for k, v in onboarding.items() if k in ONBOARDING_DEFAULTS})
     result["onboarding"]["colors"] = {**portal_mod.THEME_DEFAULTS, **(onboarding.get("colors") or {})} if isinstance(onboarding.get("colors") or {}, dict) else dict(portal_mod.THEME_DEFAULTS)

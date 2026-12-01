@@ -194,6 +194,12 @@ it).
 
 Decline a waiting device; the portal tells it so. Field: `request_id`.
 
+## `aerohive_local.shutdown`
+
+Power a device off safely (OpenWrt: `poweroff`; OPNsense: `core/system/halt`). It stays off
+until it's powered on again. Fields: `device_id`, `confirm: true`. Used by
+[power protection](ups.md).
+
 ## Blocking devices
 
 ### `aerohive_local.block_client`

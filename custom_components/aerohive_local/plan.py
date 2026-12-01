@@ -29,13 +29,14 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.components import persistent_notification
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import commands
 from . import netplan
 from . import opnsense_setup
+from . import power
 from . import router_extras
 from . import unifi_setup
 from . import portal
@@ -59,6 +60,7 @@ PORTAL_INTERVAL = timedelta(seconds=15)
 REQUEST_TTL = timedelta(hours=1)  # unanswered requests, and approved pages, are removed after this
 EVENT_ONBOARDING = f"{DOMAIN}_onboarding_request"
 EVENT_ROTATION = f"{DOMAIN}_key_rotation"
+EVENT_UPS = f"{DOMAIN}_ups"  # power protection: on_battery / shutdown / power_back
 AUDIT_LIMIT = 200
 KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -114,6 +116,9 @@ class PlanManager:
         self.portal_error: str | None = None
         self.portal_pages: dict[str, str] = {}  # request id -> approved page (HA-served portal; memory only)
         self._portal_server: portal_server.PortalServer | None = None
+        self.power_state: dict[str, Any] = {"state": "ok", "why": "", "since": None, "steps": []}
+        self._power_unsub: Any = None
+        self._power_task: asyncio.Task | None = None
 
     # ------------------------------------------------------------------ storage
 
@@ -142,9 +147,14 @@ class PlanManager:
         self.requests = dict(stored.get("requests") or {})
         self._unsub = async_track_time_interval(self.hass, self._async_tick, EXPIRY_INTERVAL)
         self._unsub_portal = async_track_time_interval(self.hass, self._async_portal_tick, PORTAL_INTERVAL)
+        self.power_state = dict(stored.get("power_state") or self.power_state)
+        self._power_watch()
 
     @callback
     def async_unload(self) -> None:
+        if self._power_unsub:
+            self._power_unsub()
+            self._power_unsub = None
         if self._unsub:
             self._unsub()
             self._unsub = None
@@ -166,6 +176,7 @@ class PlanManager:
                 "audit": self.audit[-AUDIT_LIMIT:],
                 "needs_apply": sorted(self.needs_apply),
                 "requests": self.requests,
+                "power_state": self.power_state,
             }
         )
         async_dispatcher_send(self.hass, SIGNAL_PLAN)
@@ -224,7 +235,7 @@ class PlanManager:
         Keys aren't taken from ``plan``: they're added and revoked on their own
         (async_add_key / async_revoke_key), so a stale page can't drop them.
         """
-        plan = netplan.normalize({**plan, "keys": self.plan["keys"], **{k: self.plan[k] for k in netplan.EXTRAS}})
+        plan = netplan.normalize({**plan, "keys": self.plan["keys"], "power": self.plan["power"], **{k: self.plan[k] for k in netplan.EXTRAS}})
         for ref, value in secrets.items():
             if value:
                 try:
@@ -845,7 +856,7 @@ class PlanManager:
     def pending(self) -> bool:
         if self.applied is None:
             return bool(self.plan["networks"] or self.plan["wifi"])
-        strip = lambda p: {k: v for k, v in p.items() if k != "keys" and k not in netplan.EXTRAS}  # noqa: E731 - applied on their own
+        strip = lambda p: {k: v for k, v in p.items() if k not in ("keys", "power") and k not in netplan.EXTRAS}  # noqa: E731 - applied on their own
         return strip(self.plan) != strip(self.applied)
 
     # ------------------------------------------------------------------ keys
@@ -1051,6 +1062,8 @@ class PlanManager:
 
     async def _async_tick(self, _now: Any = None) -> None:
         now = dt_util.utcnow()
+        if self.plan["power"].get("enabled"):
+            await self._async_power_check()  # also without state changes (a missed event, a restart)
         await self._async_rotation_tick(now)
         ended = [b for b in self.plan["blocked"] if b not in router_extras.active_blocks(self.plan, now)]
         if ended and not self._lock.locked():
@@ -1165,13 +1178,149 @@ class PlanManager:
             plan["forwards"] = checked
             return await self._async_extras(plan, "port_forwards", f"{len(checked)} port forward(s)", user)
 
+    # ------------------------------------------------------------------ UPS power protection
+
+    def power_reading(self) -> power.Reading:
+        settings = self.plan["power"]
+
+        def get(entity: str | None) -> Any:
+            return self.hass.states.get(entity) if entity else None
+
+        status, charge, runtime = get(settings.get("status_entity")), get(settings.get("charge_entity")), get(settings.get("runtime_entity"))
+        return power.reading(
+            status.state if status else None,
+            charge.state if charge else None,
+            runtime.state if runtime else None,
+            runtime.attributes.get("unit_of_measurement") if runtime else None,
+        )
+
+    @callback
+    def _power_watch(self) -> None:
+        if self._power_unsub:
+            self._power_unsub()
+            self._power_unsub = None
+        settings = self.plan["power"]
+        entities = [e for e in (settings.get("charge_entity"), settings.get("status_entity"), settings.get("runtime_entity")) if e]
+        if settings.get("enabled") and entities:
+            self._power_unsub = async_track_state_change_event(self.hass, entities, self._power_event)
+
+    @callback
+    def _power_event(self, _event: Any) -> None:
+        self.hass.async_create_task(self._async_power_check())
+
+    async def _async_power_check(self) -> None:
+        settings = self.plan["power"]
+        state, why = power.decide(settings, self.power_reading())
+        previous = self.power_state["state"]
+        if previous in ("shutting_down", "shut_down"):
+            if state == "ok":  # mains power is back
+                self.power_state.update(state="ok", why=why, since=dt_util.utcnow().isoformat())
+                persistent_notification.async_create(
+                    self.hass,
+                    "Mains power is back. Devices that were shut down stay off until they're powered on again "
+                    "(or the UPS cuts and restores their power).",
+                    title="Power is back", notification_id=f"{DOMAIN}_ups",
+                )  # fmt: skip
+                self.hass.bus.async_fire(EVENT_UPS, {"action": "power_back"})
+                self._log("ups_power_back", why, "power protection")
+                await self._async_save()
+            return
+        if state == "shutdown":
+            if self._power_task is None or self._power_task.done():
+                self._power_task = self.hass.async_create_task(self._async_power_shutdown(why))
+            return
+        if state == "on_battery" and previous != "on_battery":
+            persistent_notification.async_create(
+                self.hass, f"The UPS is running on battery ({why}). Devices are shut down at {settings['min_charge']}%.",
+                title="On battery power", notification_id=f"{DOMAIN}_ups",
+            )  # fmt: skip
+            self.hass.bus.async_fire(EVENT_UPS, {"action": "on_battery", "why": why})
+            self._log("ups_on_battery", why, "power protection")
+        elif state == "ok" and previous == "on_battery":
+            persistent_notification.async_dismiss(self.hass, f"{DOMAIN}_ups")
+            self._log("ups_power_back", why, "power protection")
+        if state != previous:
+            self.power_state.update(state=state, why=why, since=dt_util.utcnow().isoformat(), steps=[])
+            await self._async_save()
+
+    def power_steps(self) -> list[tuple[str, AerohiveCoordinator | None]]:
+        """What a shutdown does, in order: (description, device or None)."""
+        settings = self.plan["power"]
+        by_id = {c.config_entry.entry_id: c for c in _coordinators(self.hass)}
+        steps: list[tuple[str, AerohiveCoordinator | None]] = []
+        for entry_id in settings["devices"]:
+            c = by_id.get(entry_id)
+            name = ((c.data.hostname if c and c.data else None) or (c.config_entry.title if c else entry_id))
+            steps.append((f"shut down {name}" if c else f"{entry_id}: not available", c))
+        if settings.get("ha_host"):
+            steps.append(("shut down Home Assistant's own machine", None))
+        return steps
+
+    async def _async_power_shutdown(self, why: str) -> None:
+        settings = self.plan["power"]
+        self.power_state.update(state="shutting_down", why=why, since=dt_util.utcnow().isoformat(), steps=[])
+        done: list[str] = self.power_state["steps"]
+        persistent_notification.async_create(
+            self.hass, f"Shutting devices down before the UPS runs flat: {why}.", title="UPS: shutting down",
+            notification_id=f"{DOMAIN}_ups",
+        )  # fmt: skip
+        self.hass.bus.async_fire(EVENT_UPS, {"action": "shutdown", "why": why})
+        self._log("ups_shutdown", why, "power protection")
+        await self._async_save()
+        steps = self.power_steps()
+        for index, (label, coordinator) in enumerate(steps):
+            last = index == len(steps) - 1
+            if coordinator is not None:
+                try:
+                    await coordinator.async_power_off()
+                    done.append(f"{label}: done")
+                except HomeAssistantError as err:
+                    done.append(f"{label}: {err}")
+            elif label.startswith("shut down Home Assistant"):
+                if self.hass.services.has_service("hassio", "host_shutdown"):
+                    done.append(f"{label}: started")
+                    self.power_state["state"] = "shut_down"
+                    await self._async_save()
+                    await self.hass.services.async_call("hassio", "host_shutdown", blocking=False)
+                    return
+                done.append(f"{label}: not possible (needs Home Assistant OS or Supervised)")
+            else:
+                done.append(label)
+            if not last and settings["delay"]:
+                await asyncio.sleep(settings["delay"])
+        self.power_state["state"] = "shut_down"
+        self._log("ups_shutdown_done", "; ".join(done), "power protection")
+        await self._async_save()
+
+    async def async_save_power(self, settings: dict[str, Any], user: str | None = None) -> list[str]:
+        normalized = power.normalize(settings)
+        errors = power.validate(normalized)
+        known = {c.config_entry.entry_id: c for c in _coordinators(self.hass)}
+        for entry_id in normalized["devices"]:
+            c = known.get(entry_id)
+            if c is not None and not c.can_shut_down:
+                errors.append(f"{c.config_entry.title} can't be shut down from here (OpenWrt and OPNsense only)")
+        if errors:
+            raise HomeAssistantError("; ".join(errors))
+        async with self._lock:
+            self.plan["power"] = normalized
+            if self.applied is not None:
+                self.applied["power"] = dict(normalized)
+            self._log("power_protection", "on" if normalized["enabled"] else "off", user)
+            await self._async_save()
+        self._power_watch()
+        await self._async_power_check()
+        return []
+
     # ------------------------------------------------------------------ for the panel
 
     def state(self) -> dict[str, Any]:
+        reading = self.power_reading()
         return {
             "plan": self.plan,
+            "power": {**self.power_state, "reading": vars(reading), "steps_planned": [label for label, _ in self.power_steps()]},
             "secrets": self.secrets_set(),
-            "devices": self.devices(),
+            "devices": [{**d, "can_shut_down": d.get("kind") in ("openwrt", "opnsense")} for d in self.devices()],
             "errors": netplan.validate(self.plan, self.secret),
             "pending": self.pending(),
             "applied_at": self.applied_at,

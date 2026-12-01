@@ -60,7 +60,13 @@
   };
   const fakeQr = '<svg viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><rect x="1" y="1" width="7" height="7" fill="#000"/><rect x="13" y="1" width="7" height="7" fill="#000"/><rect x="1" y="13" width="7" height="7" fill="#000"/></svg>';
   const planErrors = () => planState.plan.wifi.filter((w) => ["wpa2", "wpa2_wpa3", "wpa3"].includes(w.security) && !planSecrets[`wifi:${w.id}`]).map((w) => `${w.ssid}: needs a password`);
-  const planView = () => structuredClone({ ...planState, devices: planDevices(), secrets: Object.keys(planSecrets), errors: planErrors(), now: new Date().toISOString(),
+  const powerView = () => {
+    const pw = planState.plan.power || {};
+    const names = (pw.devices || []).map((id) => (planDevices().find((d) => d.entry_id === id) || {}).name || id);
+    return { state: pw.enabled ? "on_battery" : "ok", why: "", steps: [], reading: { charge: 87, runtime_min: 61, on_battery: true, low: false, status: "OB DISCHRG" },
+      steps_planned: names.map((n) => `shut down ${n}`).concat(pw.ha_host ? ["shut down Home Assistant's own machine"] : []) };
+  };
+  const planView = () => structuredClone({ ...planState, power: powerView(), devices: planDevices().map((d) => ({ ...d, can_shut_down: d.kind === "openwrt" || d.kind === "opnsense" })), secrets: Object.keys(planSecrets), errors: planErrors(), now: new Date().toISOString(),
     portal: { on: Boolean(planState.applied_at && planState.plan.onboarding && planState.plan.onboarding.enabled), url: "http://10.8.10.1:8099/", error: null } });
   function planMock(msg) {
     const t = msg.type.replace("aerohive_local/plan/", "");
@@ -126,6 +132,11 @@
       k.rotation = null; k.rotated = new Date().toISOString();
       log(t === "key_rotate_finish" ? "key_rotated" : "key_rotation_cancelled", k.name);
       return { results: [], ...planView() };
+    }
+    if (t === "power") {
+      planState.plan.power = { ...msg.power };
+      log("power_protection", msg.power.enabled ? "on" : "off");
+      return planView();
     }
     if (["fixed_ip", "fixed_ip_remove", "block", "unblock", "forwards"].includes(t)) {
       const p = planState.plan;
@@ -193,6 +204,11 @@
       },
     },
     user: { is_admin: params.get("admin") !== "0", name: "Tester" },
+    states: {
+      "sensor.w150_battery_charge": { entity_id: "sensor.w150_battery_charge", state: "87", attributes: { friendly_name: "W150 Battery charge", unit_of_measurement: "%", device_class: "battery" } },
+      "sensor.w150_status_data": { entity_id: "sensor.w150_status_data", state: "OB DISCHRG", attributes: { friendly_name: "W150 Status data" } },
+      "sensor.w150_battery_runtime": { entity_id: "sensor.w150_battery_runtime", state: "3660", attributes: { friendly_name: "W150 Battery runtime", unit_of_measurement: "s", device_class: "duration" } },
+    },
     async callWS(msg) {
       window.serviceCalls.push({ domain: "ws", service: msg.type.replace("aerohive_local/", ""), data: msg });
       await new Promise((r) => setTimeout(r, 300));

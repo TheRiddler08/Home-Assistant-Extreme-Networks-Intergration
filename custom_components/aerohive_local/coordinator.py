@@ -2546,6 +2546,28 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         # Runtime action, nothing to persist.
         await self.async_request_refresh()
 
+    @property
+    def can_shut_down(self) -> bool:
+        return self.is_openwrt or self.is_opnsense
+
+    async def async_power_off(self) -> None:
+        """Power the device off safely (it stays off until it's powered on again).
+
+        (Not ``async_shutdown``: that's DataUpdateCoordinator's own, called when Home Assistant stops.)
+        """
+        host = self.client.host
+        _LOGGER.warning("%s: shutting down", host)
+        try:
+            if self.is_opnsense:
+                await self.client.post("core/system/halt")  # type: ignore[attr-defined]
+            elif self.is_openwrt:
+                # In the background, so the SSH session ends cleanly before the system goes down.
+                await self.client.run("(sleep 2; poweroff) </dev/null >/dev/null 2>&1 &", timeout=15)
+            else:
+                raise HomeAssistantError(f"Shutting down isn't supported on {self._device_name()} (OpenWrt and OPNsense only)")
+        except AerohiveError as err:
+            raise HomeAssistantError(f"Error communicating with {host}: {err}") from err
+
     async def async_reboot(self, save_changes: bool | None = None) -> None:
         """Reboot the device.
 

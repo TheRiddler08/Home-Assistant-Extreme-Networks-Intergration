@@ -3,6 +3,17 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.26.0] - 2026-12-01
+
+### Added
+- **Power protection (UPS)** in the Setup tab: watches a UPS through Home Assistant (e.g. the
+  Network UPS Tools integration with a WalleCube W150 on USB) and, on battery at your limit
+  (charge, runtime left, or the UPS's low-battery signal), shuts the chosen OpenWrt and OPNsense
+  devices down in order, then Home Assistant's own machine. Notifications and the
+  `aerohive_local_ups` event for on battery, shutdown and power back. NUT's false WalleCube
+  alarm is ignored. [Details](docs/ups.md)
+- **`aerohive_local.shutdown` action** (OpenWrt and OPNsense).
+
 ## [0.25.0] - 2026-11-30
 
 ### Added
