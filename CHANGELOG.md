@@ -3,6 +3,16 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.26.1] - 2026-12-04
+
+### Fixed
+- **SR switches: access ports carried VLAN 1 as well as their own network.** They're now taken
+  out of VLAN 1 (`vlan participation exclude 1`), so a port in e.g. VLAN 90 only carries VLAN 90.
+- **SR switches: a port leading to the router can't be made an access port by mistake** (it would
+  cut the switch off); the review asks to make it a trunk port.
+- **"No trunk ports set" now says what it means:** devices on those access ports get no address
+  ("Unidentified network") because nothing carries their VLAN to the router.
+
 ## [0.26.0] - 2026-12-01
 
 ### Added

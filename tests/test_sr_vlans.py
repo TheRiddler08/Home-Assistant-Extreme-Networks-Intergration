@@ -53,8 +53,8 @@ def test_sr_commands() -> None:
         "configure",
         "interface 1/0/9", "vlan participation include 30", "vlan tagging 30", "vlan participation include 50", "vlan tagging 50", "exit",
         "interface 1/0/10", "vlan participation include 30", "vlan tagging 30", "vlan participation include 50", "vlan tagging 50", "exit",
-        "interface 1/0/1", "vlan participation include 30", "no vlan tagging 30", "vlan pvid 30", "exit",
-        "interface 1/0/2", "vlan participation include 30", "no vlan tagging 30", "vlan pvid 30", "exit",
+        "interface 1/0/1", "vlan participation include 30", "no vlan tagging 30", "vlan pvid 30", "vlan participation exclude 1", "exit",
+        "interface 1/0/2", "vlan participation include 30", "no vlan tagging 30", "vlan pvid 30", "vlan participation exclude 1", "exit",
         "exit",
     ]
     assert out.managed == {"vlans": ["30"]}  # 50 already existed: never deleted later
@@ -113,3 +113,15 @@ async def test_sr_switch_in_the_setup(hass: HomeAssistant, sr_vlans, switch_entr
     assert sent[start:start + 4] == ["vlan database", "vlan 30", 'vlan name 30 "IoT Smart home"', "vlan name 50 Home"]
     assert "interface 1/0/9" in sent and "vlan pvid 30" in sent and "write memory" in sent
     assert manager.managed[switch_entry.entry_id]["vlans"] == ["30"]
+
+
+
+def test_sr_access_port_safety_and_no_trunk_warning() -> None:
+    from custom_components.aerohive_local import netplan as n
+
+    plan = n.normalize({"networks": [{"id": "wired", "name": "homeHardlined", "vlan": 90, "subnet": "10.41.56.1/24", "switch_ports": {"sw": "5-6"}}], "devices": {}})
+    ports = [f"1/0/{i}" for i in range(1, 11)]
+    out = n.sr_commands(plan, entry_id="sw", existing={}, ports=ports, managed=[])
+    assert any("devices on homeHardlined (VLAN 90, ports 5-6) get no address" in w for w in out.warnings)
+    out = n.sr_commands(plan, entry_id="sw", existing={}, ports=ports, managed=[], uplinks=["1/0/5"])
+    assert out.errors and "leads to the router" in out.errors[0]

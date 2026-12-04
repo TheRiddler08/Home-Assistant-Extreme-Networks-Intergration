@@ -366,7 +366,9 @@ class PlanManager:
             if role == ROLE_SWITCH and data.cli == commands.DIALECT_SWITCH:
                 existing = {v.name: v.vid for v in data.vlans.values()}
                 ports = [p for p in data.ports() if not p.startswith("0/")]
-                return role, netplan.sr_commands(plan, entry_id=entry_id, existing=existing, ports=ports, managed=managed.get("vlans", []))
+                return role, netplan.sr_commands(
+                    plan, entry_id=entry_id, existing=existing, ports=ports, managed=managed.get("vlans", []), uplinks=sorted(data.uplink_ports())
+                )
             if role == ROLE_SWITCH:
                 existing = {v.name: v.vid for v in data.vlans.values()}
                 return role, netplan.exos_commands(plan, entry_id=entry_id, existing=existing, managed=managed.get("vlans", []))

@@ -833,7 +833,7 @@ def exos_commands(
         if name not in existing or name in managed:
             kept.append(name)
     if not trunks:
-        out.warnings.append("No trunk ports set: the VLANs are created but not carried to the router or access points")
+        out.warnings.append(_no_trunk_warning(plan, entry_id))
     for name in managed:
         if name not in kept and name in existing:
             cmds.append(f"delete vlan {quote(name, 'VLAN')}")
@@ -900,8 +900,12 @@ def sr_commands(
     existing: dict[str, int | None],
     ports: list[str],
     managed: list[str],
+    uplinks: list[str] | None = None,
 ) -> DevicePlan:
     """VLANs on an SR switch: create them, tag them on the trunk ports, set access ports.
+
+    An access port is taken out of VLAN 1 (``vlan participation exclude 1``) so it carries only
+    its own network; ``uplinks`` (ports toward the router / Home Assistant) can't be access ports.
 
     One mode-dependent sequence (privileged -> vlan database -> back; then
     configure -> interface -> back). VLAN 1 (the default and management VLAN) is
@@ -923,6 +927,10 @@ def sr_commands(
                     raise ValueError(f"port {port} is an access port of two networks")
                 if port in trunks:
                     raise ValueError(f"port {port} is both a trunk and an access port")
+                if port in (uplinks or []):
+                    raise ValueError(
+                        f"port {port} leads to the router or another switch (uplink); make it a trunk port, not an access port"
+                    )
                 access[port] = net["vlan"]
     except ValueError as err:
         out.errors.append(f"{field_name}: {err}")
@@ -944,13 +952,28 @@ def sr_commands(
             interface_lines += [f"vlan participation include {vid}", f"vlan tagging {vid}"]
         interface_lines.append("exit")
     for port, vid in access.items():
-        interface_lines += [f"interface {port}", f"vlan participation include {vid}", f"no vlan tagging {vid}", f"vlan pvid {vid}", "exit"]
+        interface_lines += [
+            f"interface {port}", f"vlan participation include {vid}", f"no vlan tagging {vid}", f"vlan pvid {vid}",
+            "vlan participation exclude 1", "exit",
+        ]  # fmt: skip
     if interface_lines:
         cmds += ["configure", *interface_lines, "exit"]
     if not trunks:
-        out.warnings.append("No trunk ports set: the VLANs are created but not carried to the router or access points")
+        out.warnings.append(_no_trunk_warning(plan, entry_id))
     out.managed["vlans"] = [str(v) for v in sorted(wanted) if v not in have or str(v) in managed]
     return out
+
+
+def _no_trunk_warning(plan: dict[str, Any], entry_id: str) -> str:
+    """Without trunk ports nothing carries the VLANs to the router: devices on access ports get no address."""
+    used = [f"{n['name']} (VLAN {n['vlan']}, ports {(n.get('switch_ports') or {})[entry_id]})" for n in plan["networks"] if (n.get("switch_ports") or {}).get(entry_id)]
+    if used:
+        return (
+            "No trunk ports set: nothing carries the VLANs to the router, so devices on "
+            + ", ".join(used)
+            + " get no address (\"Unidentified network\"). Enter this switch's port to the router under Devices"
+        )
+    return "No trunk ports set: the VLANs are created but not carried to the router or access points"
 
 
 def _clean_vlan_name(name: str) -> str:
