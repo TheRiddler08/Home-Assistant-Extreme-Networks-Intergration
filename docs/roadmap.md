@@ -34,6 +34,9 @@ every AP (`clear auth roaming-cache mac <mac> hive-neighbors`).
 
 ## Open: first real apply (2026-11-20)
 
+- **Confirmed 2026-12-07 on AH-7c0680:** `security-object hatest` then `security-object hatest
+  security protocol-suite wpa2-aes-psk ascii-key …` works and is stored that way. Without the
+  first line the AP dropped the settings silently (0.22.1–0.28.2); 0.28.3 sends it again.
 - **AP460C rejected `security-object homeOB`** with `ERROR: Invalid parameter(s)` (the user
   profile before it was accepted). The command form matches HiveManager-written
   configurations and community notes, so the reason is on the AP: an object limit, a name

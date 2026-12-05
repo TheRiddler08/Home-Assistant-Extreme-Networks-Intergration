@@ -3,6 +3,16 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.28.3] - 2026-12-07
+
+### Fixed
+- **Aerohive: Wi-Fi networks were created without their password settings.** Without first
+  creating the security object (`security-object <name>`, the way the AP stores it), an
+  AP460C quietly dropped the password and the SSID's security-object link, so the networks
+  came out open. That line is sent again first (allowed to fail, since one AP once refused it).
+- **The check after an Aerohive apply also reports a network the AP kept without its password
+  settings**, even when it isn't broadcasting.
+
 ## [0.28.2] - 2026-12-06
 
 ### Fixed

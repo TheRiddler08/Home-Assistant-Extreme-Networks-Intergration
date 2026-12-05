@@ -706,6 +706,9 @@ def validate_radio_openwrt(radio: str) -> str:
 # --------------------------------------------------------------------------
 
 
+OPTIONAL = "?"  # a command prefixed with this may be refused without failing the rest
+
+
 def hiveos_commands(
     plan: dict[str, Any],
     secret: Callable[[str], str | None],
@@ -771,8 +774,10 @@ def hiveos_commands(
         profile_for(vid)
         obj = security_objects.get(ssid, ssid)
         q_ssid, q_obj = quote(ssid, "SSID"), quote(obj, "security object")
-        # No bare "security-object <name>": an AP460C (IQ Engine 10.5) rejected it with "Invalid
-        # parameter(s)". Like user-profile, the object is created by its first setting.
+        # Create the object first, the way the AP stores it ("security-object main-sec"): without
+        # it the AP silently dropped the settings below. One AP once answered "Invalid parameter(s)"
+        # to it, so it may fail ("?" = a refusal doesn't stop the rest).
+        cmds.append(f"{OPTIONAL}security-object {q_obj}")
         if key:
             out.secrets.append(key)
             if security == "wpa2_wpa3":

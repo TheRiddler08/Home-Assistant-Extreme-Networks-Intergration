@@ -456,7 +456,7 @@ class PlanManager:
                     "name": (c.data.hostname if c.data else None) or c.config_entry.title,
                     "role": role,
                     "online": bool(c.last_update_success and c.data is not None),
-                    "commands": [self._scrub(cmd, built.secrets) for cmd in built.commands]
+                    "commands": [self._scrub(cmd.removeprefix(netplan.OPTIONAL), built.secrets) for cmd in built.commands]
                     + [f"(once confirmed) {cmd}" for cmd in built.after],
                     "warnings": built.warnings,
                     "errors": built.errors,
@@ -583,6 +583,10 @@ class PlanManager:
         async def read() -> Any:
             return parse_running_config_summary(await coordinator.client.run("show running-config", timeout=180))
 
+        def not_kept(summary: Any) -> list[str]:
+            """Networks the AP has no security object for (it dropped the settings), broadcast or not."""
+            return [ssid for ssid in wifis if ssid in summary.ssids and ssid not in summary.ssid_security_objects]
+
         def open_ones(summary: Any) -> dict[str, list[str]]:
             found = {}
             for ssid in wifis:
@@ -619,7 +623,10 @@ class PlanManager:
                 except (HomeAssistantError, AerohiveError):
                     pass
             suspects = open_ones(summary)
-        problems = []
+        problems = [
+            f"{ssid}: the access point didn't keep its password settings (no security object); it stays off until it does"
+            for ssid in not_kept(summary) if ssid not in suspects
+        ]  # fmt: skip
         for ssid, radios in suspects.items():
             try:
                 await coordinator.async_apply_cli_plan([f"no interface {r} ssid {commands.quote(ssid, 'SSID')}" for r in radios], [], refresh=False)

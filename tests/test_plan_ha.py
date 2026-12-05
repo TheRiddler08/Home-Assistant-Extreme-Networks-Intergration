@@ -522,3 +522,24 @@ async def test_aerohive_unreadable_config_only_warns(hass: HomeAssistant, entry:
         results = await manager.async_apply()
     assert "couldn't read the access point's Wi-Fi security back" in results[0]["error"]
     assert not any(c.startswith("no interface") for c in _client().commands)
+
+
+
+async def test_aerohive_optional_create_and_settings_not_kept(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    manager = get_plan(hass)
+    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    original = FakeClient.run
+
+    async def run(self, command, **kwargs):
+        if command == "security-object home":  # one AP answered this way; it mustn't stop the rest
+            self.commands.append(command)
+            return "ERROR: Invalid parameter(s)"
+        if command == "show running-config":  # "home" exists but without its security object
+            return "security-object main-sec\nsecurity-object main-sec security protocol-suite wpa2-aes-psk ascii-key ***\nssid home\n"
+        return await original(self, command, **kwargs)
+
+    with patch.object(FakeClient, "run", run):
+        results = await manager.async_apply()
+    sent = _client().commands
+    assert "security-object home" in sent and any(c.startswith("security-object home security protocol-suite") for c in sent)
+    assert "home: the access point didn't keep its password settings" in results[0]["error"]

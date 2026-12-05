@@ -2020,8 +2020,13 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
                 await self.client.run_sequence(cmds)
                 cmds = []
             for cmd in cmds:
+                optional = cmd.startswith(netplan_mod.OPTIONAL)
+                cmd = cmd.removeprefix(netplan_mod.OPTIONAL)
                 output = await self.client.run(cmd)
                 error = find_cli_error(output)
+                if error and optional:
+                    _LOGGER.debug("%s: '%s' refused (allowed): %s", self.client.host, scrub(cmd), scrub(error))
+                    continue
                 if error:
                     raise HomeAssistantError(
                         f"{self.client.host} rejected '{scrub(cmd)}': {scrub(error)}"

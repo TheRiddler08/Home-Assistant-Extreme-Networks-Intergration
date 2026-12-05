@@ -117,6 +117,7 @@ def test_hiveos_commands() -> None:
     groups = dict(out.groups)
     assert groups["Guest Wifi"] == [
         "user-profile hn40 qos-policy def-user-qos vlan-id 40 attribute 40",
+        "?security-object guest-obj",  # may be refused without failing the rest
         "security-object guest-obj security protocol-suite wpa2-aes-psk ascii-key guest-pass-1",
         "security-object guest-obj default-user-profile-attr 40",
         'ssid "Guest Wifi"',
@@ -155,10 +156,10 @@ def test_hiveos_commands() -> None:
     shared = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[],
                                managed_users=["hn-tv"], managed_groups=["hn50-home"])  # fmt: skip
     home = dict(shared.groups)["home"]
-    assert home[1] == "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456"
+    assert home[1:3] == ["?security-object home", "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456"]
     assert "no ssid home user-group hn50-home" in home and "no security-object home security private-psk" in home
     assert home.index("no security-object home security private-psk") > home.index("ssid home security-object home")
-    assert home.index("no security-object home security private-psk") < len(home) - 1 - home[::-1].index(home[1])  # password set again after it
+    assert home.index("no security-object home security private-psk") < len(home) - 1 - home[::-1].index(home[2])  # password set again after it
     assert not any(c.startswith("user ") for c in home)
     assert dict(shared.groups)["remove old keys"] == ["no user hn-tv", "no user-group hn50-home"]
     assert any("one shared password" in w for w in shared.warnings)
