@@ -3,6 +3,13 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.26.2] - 2026-12-05
+
+### Fixed
+- **HACS: "No content to download".** HACS now installs each release's `aerohive_local.zip`
+  instead of assembling the integration file by file. Pick a release (not a commit) when
+  downloading.
+
 ## [0.26.1] - 2026-12-04
 
 ### Fixed
