@@ -105,9 +105,13 @@ def networks(plan: dict[str, Any]) -> list[Network]:
 
 
 def firewall_rules(
-    nets: list[Network], interfaces: dict[str, str]
+    nets: list[Network], interfaces: dict[str, str], portal: tuple[str, str] | None = None
 ) -> list[dict[str, Any]]:
-    """Rules per network, in order. ``interfaces``: network id -> OPNsense interface (opt3), plus 'lan'."""
+    """Rules per network, in order. ``interfaces``: network id -> OPNsense interface (opt3), plus 'lan'.
+
+    ``portal``: (network id, Home Assistant's address) for the onboarding portal: the redirected
+    requests are allowed explicitly, before "no other networks" blocks private addresses.
+    """
     rules: list[dict[str, Any]] = []
 
     def rule(
@@ -145,6 +149,8 @@ def firewall_rules(
                 net, "DHCPv6", "pass", "any", protocol="UDP", port="547", family="inet6"
             )
         rule(net, "DNS", "pass", "(self)", protocol="TCP/UDP", port="53")
+        if portal is not None and portal[0] == net.id:
+            rule(net, "onboarding portal", "pass", portal[1], protocol="TCP", port=str(PORTAL_PORT), family="inet")
         if net.router_access:
             rule(net, "router", "pass", "(self)")
         else:
@@ -601,7 +607,7 @@ async def async_apply(
             for r in _rows(await call("firewall/filter/search_rule", SEARCH))
             if str(r.get("description", "")).startswith(MARK)
         ]
-        rules = firewall_rules(nets, interfaces)
+        rules = firewall_rules(nets, interfaces, portal_target if portal_target and portal_target[0] in interfaces else None)
         for item in rules:
             created.append(
                 (

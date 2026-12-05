@@ -451,3 +451,15 @@ def test_reload_answers_from_configd() -> None:
     with pytest.raises(s.SetupError, match="applying the change failed"):
         run(s.async_apply(failing, _plan(), None))
     assert failing.vlans == {}  # undone
+
+
+def test_portal_is_allowed_before_the_private_block() -> None:
+    nets = s.networks(_plan())
+    rules = s.firewall_rules(nets, {"home": "opt1", "iot": "opt2", "guest": "opt3", "lan": "lan"}, ("guest", "192.168.85.12"))
+    guest = [(r["action"], r["destination_net"], r["destination_port"]) for r in rules if r["interface"] == "opt3"]
+    portal = guest.index(("pass", "192.168.85.12", "8099"))
+    assert portal < guest.index(("block", "192.168.0.0/16", ""))
+    assert ("pass", "192.168.85.12", "8099") not in [(r["action"], r["destination_net"], r["destination_port"]) for r in rules if r["interface"] == "opt1"]
+    router = FakeOPNsense()
+    run(s.async_apply(router, _plan(), None, portal_target=("guest", "192.168.85.12")))
+    assert any(r.get("description", "").endswith("onboarding portal") and r["destination_net"] == "192.168.85.12" for r in router.rules.values())

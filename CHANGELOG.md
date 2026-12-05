@@ -3,6 +3,13 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.28.4] - 2026-12-07
+
+### Fixed
+- **OPNsense: the onboarding portal didn't load on the phone.** The redirected request to Home
+  Assistant (a private address) could be caught by the network's "no other networks" block. An
+  explicit "[HA] … onboarding portal" pass rule to Home Assistant's port 8099 now comes before it.
+
 ## [0.28.3] - 2026-12-07
 
 ### Fixed
