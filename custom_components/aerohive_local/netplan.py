@@ -793,6 +793,16 @@ def hiveos_commands(
 # --------------------------------------------------------------------------
 
 
+# Names ExtremeXOS keeps for itself (any case): "Mgmt" is the management port's VLAN, "Default"
+# the factory VLAN; the others are CLI keywords that can't be VLAN names.
+_EXOS_RESERVED = {"mgmt", "default", "control", "all", "ports", "vlan", "vr", "tag", "untagged", "tagged"}
+
+
+def exos_vlan_name(net_id: str) -> str:
+    """The VLAN name for a network on ExtremeXOS: its id, unless the switch reserves it."""
+    return f"hn_{net_id}" if net_id.lower() in _EXOS_RESERVED else net_id
+
+
 def exos_commands(
     plan: dict[str, Any],
     *,
@@ -812,7 +822,7 @@ def exos_commands(
     kept: list[str] = []
     for net in plan["networks"]:
         vid = net["vlan"]
-        name = by_tag.get(vid) or net["id"]
+        name = by_tag.get(vid) or exos_vlan_name(net["id"])
         if not _EXOS_NAME_RE.match(name):
             out.errors.append(f"{net['name']}: {name!r} isn't a valid ExtremeXOS VLAN name")
             continue

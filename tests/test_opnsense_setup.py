@@ -430,3 +430,24 @@ def test_ipv6() -> None:
     assert (home_if["type6"], home_if["track6-interface"], home_if["track6-prefix-id"]) == ("track6", "wan", "32")
     assert next(v for v in router.assignments.values() if v.get("descr") == "hn_iot")["type6"] == ""
     assert any("IPv6 from the WAN prefix (ID 32)" in line for line in s.describe(plan))
+
+
+def test_reload_answers_from_configd() -> None:
+    class TextRouter(FakeOPNsense):
+        def __init__(self, status: str) -> None:
+            super().__init__()
+            self.status = status
+
+        async def request(self, method, path, payload=None, **kwargs):
+            if path == "firewall/filter/apply":
+                self.calls.append(path)
+                return {"status": self.status}
+            return await super().request(method, path, payload, **kwargs)
+
+    router = TextRouter("OK\n\n")  # what 'filter reload' prints: a success
+    run(s.async_apply(router, _plan(), None))
+    assert router.vlans and len(router.rules) > 1
+    failing = TextRouter("Error (1)\n")
+    with pytest.raises(s.SetupError, match="applying the change failed"):
+        run(s.async_apply(failing, _plan(), None))
+    assert failing.vlans == {}  # undone

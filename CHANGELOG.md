@@ -3,6 +3,16 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.27.2] - 2026-12-06
+
+### Fixed
+- **OPNsense: "firewall: applying the change failed on the router (OK)".** The firewall reload
+  answers with configd's own text (`OK` and a line break), which was taken as a failure, so the
+  whole apply was undone. Only an answer that reports an error counts as a failure now.
+- **ExtremeXOS: "create vlan mgmt" rejected (invalid name).** `Mgmt` and `Default` are the
+  switch's own VLANs (in any case) and some words are CLI keywords: such networks get the VLAN
+  name `hn_<network>` (e.g. `hn_mgmt`).
+
 ## [0.27.1] - 2026-12-06
 
 ### Fixed

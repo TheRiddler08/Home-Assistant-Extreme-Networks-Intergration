@@ -323,11 +323,9 @@ async def async_apply(
 
     async def reload(path: str) -> None:
         answer = await client.request("POST", path, {}, timeout=SLOW)
-        if isinstance(answer, dict) and str(answer.get("status", "ok")).lower() not in (
-            "ok",
-            "done",
-            "",
-        ):
+        # Answers are {"status": "ok"} or, for the firewall, configd's own text ("OK\n\n").
+        status = str(answer.get("status", "ok") if isinstance(answer, dict) else "ok").strip().lower()
+        if status.startswith(("fail", "error")) or " error" in f" {status}":
             raise SetupError(
                 f"{path.split('/')[0]}: applying the change failed on the router ({answer.get('status')})"
             )

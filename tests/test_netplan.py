@@ -192,3 +192,12 @@ def test_access_point_only_mode() -> None:
     plan["devices"]["ap_mode"]["opn"] = {"gateway": "10.77.0.254"}
     errors = n.validate(plan, _secret)
     assert any("main router's address" in e for e in errors) and any("router can't also" in e for e in errors)
+
+
+def test_exos_reserved_vlan_names() -> None:
+    plan = n.normalize({"networks": [{"id": "mgmt", "name": "Network management", "vlan": 10, "subnet": "10.10.10.1/24"},
+                                     {"id": "iot", "name": "IoT", "vlan": 30, "subnet": "10.15.19.1/24"}], "devices": {}})  # fmt: skip
+    out = n.exos_commands(plan, entry_id="x", existing={"Default": 1, "Mgmt": None}, managed=[])
+    assert "create vlan hn_mgmt" in out.commands and "create vlan iot" in out.commands
+    assert not any(c.startswith("create vlan mgmt") for c in out.commands)
+    assert n.exos_vlan_name("Default") == "hn_Default" and n.exos_vlan_name("home") == "home"
