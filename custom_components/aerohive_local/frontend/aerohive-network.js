@@ -2812,7 +2812,7 @@ const SetupMixin = {
         (w, i) => `<tr class="click" data-action="plan-wifi-edit" data-index="${i}" tabindex="0">
           <td><strong>${esc(w.ssid)}</strong>${w.enabled === false ? ' <span class="chip">Off</span>' : ""}${w.hidden ? ' <span class="chip">Hidden</span>' : ""}${w.isolate ? ' <span class="chip">Isolated</span>' : ""}</td>
           <td>${esc(name(w.network))}</td><td>${esc(SECURITY_LABELS[w.security] || w.security)}</td><td class="hide-sm">${esc((w.bands || []).join(", "))}</td>
-          <td class="num">${["wpa2", "wpa2_wpa3", "wpa3", "open"].includes(w.security) && (w.security === "open" || (this._setupState().state.secrets || []).includes(`wifi:${w.id}`)) ? `<button class="btn small" data-action="plan-wifi-qr" data-wifi="${esc(w.id)}" title="Show the password and a QR code to join">${icon("eye")}QR</button>` : ""}</td></tr>`,
+          <td class="num">${(["wpa2", "wpa2_wpa3", "wpa3", "open"].includes(w.security) || (w.security === "ppsk" && w.aerohive_shared)) && (w.security === "open" || (this._setupState().state.secrets || []).includes(`wifi:${w.id}`)) ? `<button class="btn small" data-action="plan-wifi-qr" data-wifi="${esc(w.id)}" title="Show the password and a QR code to join">${icon("eye")}QR</button>` : ""}</td></tr>`,
       )
       .join("");
     return `<div class="card panel-card"><div class="card-head"><h2 class="grow">Wi-Fi</h2>
@@ -3303,6 +3303,7 @@ const SetupMixin = {
       ${this._toggleRow("enabled", "Broadcast this network", v("enabled", true))}
       ${this._toggleRow("hidden", "Hide the network name", v("hidden", false))}
       ${this._toggleRow("isolate", "Isolate clients (devices can't see each other)", v("isolate", false))}
+      ${(f.security ?? (wifi && wifi.security)) === "ppsk" ? this._toggleRow("aerohive_shared", "On Aerohive access points: one shared password instead of per-device keys", v("aerohive_shared", false)) : ""}
       ${this._textRow("pw-max", "Max clients per access point", "max_clients", v("max_clients", "") ?? "", { type: "number", min: 1, max: 255, hint: "Empty: no limit" })}
       <div class="dlg-actions">
         ${wifi ? `<button class="btn danger" data-action="plan-wifi-delete" style="margin-right:auto">${icon("trash")}Delete</button>` : ""}
@@ -3484,6 +3485,7 @@ const SetupMixin = {
           enabled: Boolean(get("enabled", true)),
           hidden: Boolean(get("hidden", false)),
           isolate: Boolean(get("isolate", false)),
+          aerohive_shared: Boolean(get("aerohive_shared", false)),
           max_clients: max,
         };
         if (f.password) s.secrets[`wifi:${id}`] = f.password;

@@ -3,6 +3,18 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.28.0] - 2026-12-06
+
+### Added
+- **Per-device keys on Aerohive access points (assumed commands).** Wi-Fi networks with
+  per-device keys are no longer skipped on Aerohive APs: each key becomes a local user with the
+  key as password, in a user group per network (VLAN), and the security object uses private PSK.
+  Keys added, revoked or rotated update the APs straight away. The commands follow
+  HiveManager-made configurations and aren't confirmed on real firmware yet.
+- **"On Aerohive access points: one shared password instead of per-device keys"** per Wi-Fi
+  network, for an AP that rejects the per-device keys: it broadcasts the network with the
+  network's own password (QR code in the Wi-Fi list); other access points keep the keys.
+
 ## [0.27.2] - 2026-12-06
 
 ### Fixed

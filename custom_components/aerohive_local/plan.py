@@ -377,8 +377,9 @@ class PlanManager:
             bound = {ssid: {r for r in radios if data.ssid_on_radio(ssid, r)} for ssid in data.ssids}
             objects = dict(data.config.ssid_security_objects) if data.config else {}
             return role, netplan.hiveos_commands(
-                plan, self.secret, radios=radios, bound=bound, security_objects=objects, managed=managed.get("ssids", [])
-            )
+                plan, self.secret, radios=radios, bound=bound, security_objects=objects, managed=managed.get("ssids", []),
+                managed_users=managed.get("users", []), managed_groups=managed.get("user_groups", []), now=dt_util.utcnow(),
+            )  # fmt: skip
         except (commands.InvalidArgument, ValueError) as err:
             result = netplan.DevicePlan()
             result.errors.append(str(err))
@@ -501,7 +502,13 @@ class PlanManager:
             previous = self.managed.get(entry_id, {}).get("ssids", [])
             removed = {label.removeprefix("remove ") for label in done if label.startswith("remove ")}
             # Created now, or earlier and not removed now (a network that failed this time stays ours).
-            self.managed[entry_id] = {**self.managed.get(entry_id, {}), "ssids": sorted((set(previous) - removed) | set(ok_ssids))}
+            old = self.managed.get(entry_id, {})
+            cleaned = "remove old keys" in done  # revoked keys and unused groups were removed
+            keys = {
+                kind: sorted(set(built.managed.get(kind, [])) | (set() if cleaned else set(old.get(kind, []))))
+                for kind in ("users", "user_groups")
+            }
+            self.managed[entry_id] = {**old, "ssids": sorted((set(previous) - removed) | set(ok_ssids)), **keys}
             result["done"] = done
             if failed:
                 result["error"] = "; ".join(failed) + (f" (done: {', '.join(done)})" if done else "")
@@ -870,10 +877,16 @@ class PlanManager:
             return []
         if not any(w["id"] in wifi_ids and w["security"] == "ppsk" for w in self.applied["wifi"]):
             return []
+        aerohive_keys = any(w["id"] in wifi_ids and w["security"] == "ppsk" and not w.get("aerohive_shared") for w in self.applied["wifi"])
         targets = [
             c for c in _coordinators(self.hass)
-            if c.is_openwrt and c.data is not None and c.data.is_wireless and self.role(c, self.applied) != ROLE_NONE
-        ]
+            if c.data is not None and c.data.is_wireless and self.role(c, self.applied) == ROLE_AP
+            and (c.is_openwrt or (aerohive_keys and c.data.cli == commands.DIALECT_HIVEOS))
+        ]  # fmt: skip
+        targets += [
+            c for c in _coordinators(self.hass)
+            if c.is_openwrt and c.data is not None and c.data.is_wireless and self.role(c, self.applied) == ROLE_ROUTER
+        ]  # fmt: skip
         leaders: dict[str, AerohiveCoordinator] = {}
         for c in _coordinators(self.hass):  # UniFi keeps keys on the controller: one update per controller
             if c.is_unifi and c.data is not None and self.role(c, self.applied) != ROLE_NONE:

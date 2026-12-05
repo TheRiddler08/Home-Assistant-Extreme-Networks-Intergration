@@ -135,15 +135,20 @@ Setup tab says so.
 | **OpenWrt router** | For each network a bridge `br-hn<VLAN>` on `<trunk>.<VLAN>`, an interface with the router address, DHCP, a firewall zone `hn<VLAN>` with the access grid, the Wi-Fi networks, per-device keys (`wifi-station`, with `wifi-vlan` for keys that put a device in another network). |
 | **OPNsense router** 🧪 | Through the API, for each network: a VLAN device `vlan0.<VLAN>` on the trunk port (or the VLAN you already have with that tag), an interface `hn_<network>` with the router address, a DHCP range on Kea or Dnsmasq (whichever is enabled), and firewall rules from the access grid marked `[HA]`. No Wi-Fi (OPNsense only routes the access points' VLANs) and no onboarding portal yet. [Details](opnsense.md#network-setup) |
 | **OpenWrt access point** (not the router) | The same bridges without addresses (the router does DHCP), and the Wi-Fi networks and keys. |
-| **Aerohive access point** | Per network a user profile `hn<VLAN>` (VLAN ID), per Wi-Fi network its security object pointing to it, password, hidden name, max clients and bands. |
+| **Aerohive access point** | Per network a user profile `hn<VLAN>` (VLAN ID), per Wi-Fi network its security object pointing to it, password, hidden name, max clients and bands. Per-device keys 🧪 as the AP's local private PSK: a user group `hn<VLAN>-<wifi>` per network the keys put devices in, a local user `hn-<key>` per key with the key as password, and the security object set to private PSK with those groups. |
 | **ExtremeXOS switch** | Creates the VLANs (or reuses one that already has the tag), tags them on the trunk ports, puts the access ports in their VLAN. VLANs it created and that leave the setup are deleted. |
 | **UniFi access points and switches** 🧪 | Through the UniFi controller, once for the whole site: each network as a VLAN-only network (a network that already has the VLAN ID is used), each Wi-Fi network with its password, bands, hidden name, client isolation and WPA2/WPA3, per-device keys as UniFi *private pre-shared keys* (each with its own network), and for switch ports in a network a port profile with that network as native network. UniFi ports carry every network by default, so trunk ports need nothing. Only what Home Assistant made is changed; a Wi-Fi network name that already exists in the controller is refused. [Details](unifi.md#network-setup) |
 | **SR switch** (SR2208P) 🧪 | Creates and names the VLANs (`vlan database`), tags them on the trunk ports, and sets access ports (untagged, PVID). VLAN 1 (default and management) is never changed. VLANs it created and that leave the setup are deleted. **The commands are assumed** (FASTPATH style, which the switch's configuration shows) and not yet confirmed on a real SR2208P: the review says so, check it before applying. |
 
-**Not on Aerohive access points yet:** per-device keys (that Wi-Fi network is skipped on them,
-with a note), WPA3-only, and client isolation. The access points support local per-device
-keys; the commands still need to be confirmed on real firmware before the integration sends
-them. Until then, use a WPA2 password for networks your Aerohive access points must broadcast.
+**Per-device keys on Aerohive access points (assumed commands):** the command wording follows
+HiveManager-made configurations and Extreme's PPSK guide but isn't confirmed on real firmware
+yet; the review says so. Each Wi-Fi network is applied on its own, so if the access point
+rejects them, only that network fails and the result shows the refused command. Then turn on
+**On Aerohive access points: one shared password instead of per-device keys** for that Wi-Fi
+network (Wi-Fi dialog): Aerohive APs then broadcast it with one password (shown with its QR
+code in the Wi-Fi list), while OpenWrt and UniFi access points keep the per-device keys. Keys
+added, revoked or rotated update the access points straight away. A key tied to a MAC address
+works on any device on Aerohive. Not on Aerohive yet: WPA3-only and client isolation.
 
 ## Safety
 

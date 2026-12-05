@@ -23,7 +23,7 @@ import re
 import shlex
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from . import portal as portal_mod
@@ -109,6 +109,7 @@ def normalize(plan: dict[str, Any] | None) -> dict[str, Any]:
         wifi.setdefault("isolate", False)
         wifi.setdefault("max_clients", None)
         wifi.setdefault("enabled", True)
+        wifi.setdefault("aerohive_shared", False)  # per-device keys: one shared password on Aerohive APs instead
     for key in result["keys"]:
         key.setdefault("network", None)
         key.setdefault("mac", None)
@@ -710,8 +711,17 @@ def hiveos_commands(
     bound: dict[str, set[str]],
     security_objects: dict[str, str],
     managed: list[str],
+    managed_users: list[str] | None = None,
+    managed_groups: list[str] | None = None,
+    now: datetime | None = None,
 ) -> DevicePlan:
     """CLI commands for an Aerohive AP.
+
+    Per-device keys use the AP's local private PSK (Extreme's "local PPSK"): a user group per
+    network (VLAN) the keys put devices in, one local user per key with the key as its password,
+    and the Wi-Fi's security object set to private PSK with those groups. **The command wording is
+    assumed** (from HiveManager-made configurations and Extreme's PPSK guide); a network whose
+    ``aerohive_shared`` is set uses one shared password on Aerohive APs instead.
 
     ``radios``: wifi0 -> band; ``bound``: SSID -> radios it's on now;
     ``security_objects``: SSID -> its security-object; ``managed``: SSIDs an
@@ -724,15 +734,18 @@ def hiveos_commands(
     out = DevicePlan()
     profiles_done: set[int] = set()
     kept: list[str] = []
+    users_wanted: list[str] = []
+    groups_wanted: list[str] = []
+    active = active_keys(plan, now or datetime.now(UTC))
     for wifi in plan["wifi"]:
         cmds: list[str] = []
         ssid, security = wifi["ssid"], wifi["security"]
         net = _net(plan, wifi["network"])
         if net is None:
             continue
-        if security == "ppsk":
-            out.warnings.append(f"{ssid}: per-device keys on Aerohive access points aren't supported yet; skipped here")
-            continue
+        ppsk = security == "ppsk" and not wifi.get("aerohive_shared")
+        if security == "ppsk" and wifi.get("aerohive_shared"):
+            out.warnings.append(f"{ssid}: one shared password on Aerohive access points (per-device keys only on the others)")
         if security == "wpa3":
             out.warnings.append(f"{ssid}: WPA3-only isn't set on Aerohive access points yet; skipped here (use WPA2 or WPA2/WPA3)")
             continue
@@ -743,10 +756,13 @@ def hiveos_commands(
             out.errors.append(f"{ssid}: no password set")
             continue
         vid = net["vlan"]
-        profile = f"hn{vid}"
-        if vid not in profiles_done:
-            cmds.append(f"user-profile {profile} qos-policy def-user-qos vlan-id {vid} attribute {vid}")
-            profiles_done.add(vid)
+
+        def profile_for(v: int) -> None:
+            if v not in profiles_done:
+                cmds.append(f"user-profile hn{v} qos-policy def-user-qos vlan-id {v} attribute {v}")
+                profiles_done.add(v)
+
+        profile_for(vid)
         obj = security_objects.get(ssid, ssid)
         q_ssid, q_obj = quote(ssid, "SSID"), quote(obj, "security object")
         # No bare "security-object <name>": an AP460C (IQ Engine 10.5) rejected it with "Invalid
@@ -757,8 +773,39 @@ def hiveos_commands(
                 out.warnings.append(f"{ssid}: set as WPA2 on Aerohive access points")
             cmds.append(f"security-object {q_obj} security protocol-suite wpa2-aes-psk ascii-key {quote(key, 'key')}")
         cmds.append(f"security-object {q_obj} default-user-profile-attr {vid}")
+        groups: list[str] = []
+        if ppsk:
+            out.warnings.append(
+                f"{ssid}: per-device keys on Aerohive use assumed commands (local private PSK). If the access point "
+                "rejects them, turn on 'One shared password on Aerohive access points' for this Wi-Fi network"
+            )
+            cmds.append(f"security-object {q_obj} security private-psk")
+            for item in active:
+                if item.get("wifi") != wifi["id"]:
+                    continue
+                target = _net(plan, item.get("network")) or net
+                tv = target["vlan"]
+                profile_for(tv)
+                group = f"hn{tv}-{wifi['id']}"[:32]
+                if group not in groups:
+                    groups.append(group)
+                    cmds.append(f"user-group {group} vlan-id {tv}")
+                    cmds.append(f"user-group {group} user-attribute {tv}")
+                if item.get("mac"):
+                    out.warnings.append(f"{ssid}: key {item['name']} works on any device on Aerohive (no MAC binding)")
+                for ref, suffix in ((f"key:{item['id']}", ""), (f"key:{item['id']}:next", "-n")):
+                    value = secret(ref)
+                    if not value:
+                        continue
+                    user = re.sub(r"[^a-z0-9-]", "-", f"hn-{item['id']}{suffix}".lower())[:32]
+                    out.secrets.append(value)
+                    cmds.append(f"user {user} group {group}")
+                    cmds.append(f"user {user} password {quote(value, 'key')}")
+                    users_wanted.append(user)
+            groups_wanted += groups
         cmds.append(f"ssid {q_ssid}")
         cmds.append(f"ssid {q_ssid} security-object {q_obj}")
+        cmds += [f"ssid {q_ssid} user-group {g}" for g in groups]
         cmds.append(f"ssid {q_ssid} hide-ssid" if wifi.get("hidden") else f"no ssid {q_ssid} hide-ssid")
         if wifi.get("max_clients"):
             cmds.append(f"ssid {q_ssid} max-client {int(wifi['max_clients'])}")
@@ -783,8 +830,14 @@ def hiveos_commands(
         obj = security_objects.get(ssid, ssid)
         if obj == ssid:
             cmds.append(f"no security-object {quote(obj, 'security object')}")
+    gone_users = [u for u in managed_users or [] if u not in users_wanted]
+    gone_groups = [g for g in managed_groups or [] if g not in groups_wanted]
+    if gone_users or gone_groups:  # revoked or expired keys, networks no longer used
+        out.groups.append(("remove old keys", [f"no user {u}" for u in gone_users] + [f"no user-group {g}" for g in gone_groups]))
     out.commands = [cmd for _, group in out.groups for cmd in group]
     out.managed["ssids"] = kept
+    out.managed["users"] = users_wanted
+    out.managed["user_groups"] = groups_wanted
     return out
 
 

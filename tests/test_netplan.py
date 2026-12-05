@@ -113,7 +113,8 @@ def test_hiveos_commands() -> None:
         security_objects={"Guest Wifi": "guest-obj"},
         managed=["Old"],
     )
-    assert out.commands == [
+    groups = dict(out.groups)
+    assert groups["Guest Wifi"] == [
         "user-profile hn40 qos-policy def-user-qos vlan-id 40 attribute 40",
         "security-object guest-obj security protocol-suite wpa2-aes-psk ascii-key guest-pass-1",
         "security-object guest-obj default-user-profile-attr 40",
@@ -122,13 +123,38 @@ def test_hiveos_commands() -> None:
         'no ssid "Guest Wifi" hide-ssid',
         'ssid "Guest Wifi" max-client 20',
         'interface wifi1 ssid "Guest Wifi"',
-        "no interface wifi1 ssid Old",
-        "no ssid Old",
-        "no security-object Old",
     ]
-    assert any("per-device keys" in w for w in out.warnings)
+    assert groups["remove Old"] == ["no interface wifi1 ssid Old", "no ssid Old", "no security-object Old"]
+    # Per-device keys: a user group per network the keys use, a local user per key (expired keys left out).
+    home = groups["home"]
+    for line in (
+        "user-profile hn50 qos-policy def-user-qos vlan-id 50 attribute 50",
+        "user-profile hn30 qos-policy def-user-qos vlan-id 30 attribute 30",
+        "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456",
+        "security-object home security private-psk",
+        "user-group hn50-home vlan-id 50", "user-group hn50-home user-attribute 50",
+        "user hn-tv group hn50-home", "user hn-tv password tv-key-1234",
+        "user-group hn30-home vlan-id 30", "user hn-cam group hn30-home", "user hn-cam password cam-key-1234",
+        "ssid home user-group hn50-home", "ssid home user-group hn30-home",
+    ):  # fmt: skip
+        assert line in home, line
+    assert not any("old" in c for c in home)
+    assert home.index("ssid home security-object home") < home.index("ssid home user-group hn50-home")
+    assert any("assumed commands" in w for w in out.warnings) and any("no MAC binding" in w for w in out.warnings)
     assert any("client isolation" in w for w in out.warnings)
-    assert out.managed == {"ssids": ["Guest Wifi"]}
+    assert out.managed == {"ssids": ["home", "Guest Wifi"], "users": ["hn-tv", "hn-cam"], "user_groups": ["hn50-home", "hn30-home"]}
+    assert "tv-key-1234" in out.secrets and "cam-key-1234" in out.secrets
+
+    # Revoked keys and unused groups are removed; the shared-password fallback skips the keys.
+    gone = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[],
+                             managed_users=["hn-tv", "hn-gone"], managed_groups=["hn99-home"])  # fmt: skip
+    assert dict(gone.groups)["remove old keys"] == ["no user hn-gone", "no user-group hn99-home"]
+    plan["wifi"][0]["aerohive_shared"] = True
+    shared = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[])
+    home = dict(shared.groups)["home"]
+    assert "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456" in home
+    assert not any("private-psk" in c or c.startswith("user ") for c in home)
+    assert any("one shared password" in w for w in shared.warnings)
 
 
 def test_exos_commands() -> None:

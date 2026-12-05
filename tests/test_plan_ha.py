@@ -183,7 +183,7 @@ async def test_aerohive_ap_gets_its_part(hass: HomeAssistant, entry: MockConfigE
     assert results[0]["ok"], results
     sent = _client().commands
     assert "security-object \"Guest Wifi\" default-user-profile-attr 30" in sent
-    assert manager.managed[entry.entry_id]["ssids"] == ["Guest Wifi"]
+    assert manager.managed[entry.entry_id]["ssids"] == ["Guest Wifi", "home"]
     # Removing it from the plan removes it from the AP.
     plan = _plan(None)
     plan["wifi"] = plan["wifi"][:1]
@@ -403,10 +403,10 @@ async def test_aerohive_one_network_rejected_others_applied(hass: HomeAssistant,
         results = await manager.async_apply()
     result = results[0]
     assert not result["ok"]
-    assert "homeOB: " in result["error"] and "security-object homeOB " in result["error"] and "(done: Guest Wifi)" in result["error"]
+    assert "homeOB: " in result["error"] and "security-object homeOB " in result["error"] and "(done: home, Guest Wifi)" in result["error"]
     assert "homeob-pass-1" not in result["error"]
     assert 'ssid "Guest Wifi" security-object "Guest Wifi"' in client.commands  # applied after homeOB failed
-    assert manager.managed[entry.entry_id]["ssids"] == ["Guest Wifi"]
+    assert manager.managed[entry.entry_id]["ssids"] == ["Guest Wifi", "home"]
 
 
 async def test_router_extras_on_openwrt(hass: HomeAssistant, hass_ws_client, freezer, ow_entry: MockConfigEntry) -> None:  # noqa: F811
@@ -449,3 +449,19 @@ async def test_router_extras_on_openwrt(hass: HomeAssistant, hass_ws_client, fre
     _client().responses["for c in dhcp firewall; do uci -q changes $c; done || echo 'ERROR: OpenWrt did not accept the change'"] = "dhcp.lan.start='10'"
     with pytest.raises(HomeAssistantError, match="aren't saved yet"):
         await manager.async_unblock("aa:bb:cc:dd:ee:03")
+
+
+async def test_aerohive_per_device_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    manager = get_plan(hass)
+    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    results = await manager.async_apply()
+    assert results[0]["ok"], results
+    added = await manager.async_add_key(name="TV", wifi="home", network="iot")
+    user = f"hn-{added['id']}"
+    sent = _client().commands
+    assert f"user {user} group hn30-home" in sent and "security-object home security private-psk" in sent
+    assert manager.managed[entry.entry_id]["users"] == [user]
+    assert not any(manager.secret(f"key:{added['id']}") in str(r.get("error")) for r in added["results"])
+    await manager.async_revoke_key(added["id"])
+    assert f"no user {user}" in _client().commands
+    assert manager.managed[entry.entry_id]["users"] == []
