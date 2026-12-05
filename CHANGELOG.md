@@ -3,6 +3,17 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.28.1] - 2026-12-06
+
+### Fixed (security)
+- **Per-device-key Wi-Fi networks came out open (no password) on an Aerohive AP460C** with
+  0.28.0's assumed commands. Aerohive APs now broadcast these networks with the network's own
+  password by default (shown with its QR code in the Wi-Fi list), and a network that had keys is
+  taken out of private-PSK mode again. Per-device keys on Aerohive are opt-in ("Per-device keys on
+  Aerohive access points too", experimental).
+- **Every Aerohive apply is checked:** the AP's configuration is read back, and any network meant
+  to have a password that is broadcast without one is switched off at once; the result says so.
+
 ## [0.28.0] - 2026-12-06
 
 ### Added

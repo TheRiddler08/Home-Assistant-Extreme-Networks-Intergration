@@ -140,15 +140,13 @@ Setup tab says so.
 | **UniFi access points and switches** 🧪 | Through the UniFi controller, once for the whole site: each network as a VLAN-only network (a network that already has the VLAN ID is used), each Wi-Fi network with its password, bands, hidden name, client isolation and WPA2/WPA3, per-device keys as UniFi *private pre-shared keys* (each with its own network), and for switch ports in a network a port profile with that network as native network. UniFi ports carry every network by default, so trunk ports need nothing. Only what Home Assistant made is changed; a Wi-Fi network name that already exists in the controller is refused. [Details](unifi.md#network-setup) |
 | **SR switch** (SR2208P) 🧪 | Creates and names the VLANs (`vlan database`), tags them on the trunk ports, and sets access ports (untagged, PVID). VLAN 1 (default and management) is never changed. VLANs it created and that leave the setup are deleted. **The commands are assumed** (FASTPATH style, which the switch's configuration shows) and not yet confirmed on a real SR2208P: the review says so, check it before applying. |
 
-**Per-device keys on Aerohive access points (assumed commands):** the command wording follows
-HiveManager-made configurations and Extreme's PPSK guide but isn't confirmed on real firmware
-yet; the review says so. Each Wi-Fi network is applied on its own, so if the access point
-rejects them, only that network fails and the result shows the refused command. Then turn on
-**On Aerohive access points: one shared password instead of per-device keys** for that Wi-Fi
-network (Wi-Fi dialog): Aerohive APs then broadcast it with one password (shown with its QR
-code in the Wi-Fi list), while OpenWrt and UniFi access points keep the per-device keys. Keys
-added, revoked or rotated update the access points straight away. A key tied to a MAC address
-works on any device on Aerohive. Not on Aerohive yet: WPA3-only and client isolation.
+**Per-device keys on Aerohive access points:** by default Aerohive APs broadcast a network
+with per-device keys using the **network's own password** (shown with its QR code in the Wi-Fi
+list); OpenWrt and UniFi access points use the per-device keys. Per-device keys on Aerohive
+too are **experimental** (Wi-Fi dialog: *Per-device keys on Aerohive access points too*): the
+assumed commands left networks open on an AP460C in 0.28.0. After every Aerohive apply the AP's
+configuration is read back and any network meant to have a password that's broadcast without
+one is switched off at once. Not on Aerohive yet: WPA3-only and client isolation.
 
 ## Safety
 

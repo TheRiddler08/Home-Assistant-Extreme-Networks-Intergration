@@ -453,7 +453,9 @@ async def test_router_extras_on_openwrt(hass: HomeAssistant, hass_ws_client, fre
 
 async def test_aerohive_per_device_keys(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
     manager = get_plan(hass)
-    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    plan = _plan(None)
+    plan["wifi"][0]["aerohive_ppsk"] = True  # opt-in
+    await manager.async_save_plan(plan, {"wifi:guest": "guest-pass-1"})
     results = await manager.async_apply()
     assert results[0]["ok"], results
     added = await manager.async_add_key(name="TV", wifi="home", network="iot")
@@ -465,3 +467,21 @@ async def test_aerohive_per_device_keys(hass: HomeAssistant, entry: MockConfigEn
     await manager.async_revoke_key(added["id"])
     assert f"no user {user}" in _client().commands
     assert manager.managed[entry.entry_id]["users"] == []
+
+
+
+async def test_aerohive_network_that_came_out_open_is_switched_off(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    manager = get_plan(hass)
+    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    original = FakeClient.run
+
+    async def run(self, command, **kwargs):
+        if command == "show running-config":  # the AP reports "home" broadcast on wifi0 with no password
+            return "security-object home\nssid home\nssid home security-object home\ninterface wifi0 ssid home\n"
+        return await original(self, command, **kwargs)
+
+    with patch.object(FakeClient, "run", run):
+        results = await manager.async_apply()
+    assert not results[0]["ok"]
+    assert "home: came out without a password on this access point, so it was switched off" in results[0]["error"]
+    assert "no interface wifi0 ssid home" in _client().commands

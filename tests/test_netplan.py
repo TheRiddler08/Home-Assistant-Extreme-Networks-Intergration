@@ -106,6 +106,7 @@ def test_openwrt_access_point_lines() -> None:
 
 def test_hiveos_commands() -> None:
     plan = _plan()
+    plan["wifi"][0]["aerohive_ppsk"] = True  # opt-in
     out = n.hiveos_commands(
         plan, _secret,
         radios={"wifi0": "2.4 GHz", "wifi1": "5 GHz"},
@@ -149,12 +150,18 @@ def test_hiveos_commands() -> None:
     gone = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[],
                              managed_users=["hn-tv", "hn-gone"], managed_groups=["hn99-home"])  # fmt: skip
     assert dict(gone.groups)["remove old keys"] == ["no user hn-gone", "no user-group hn99-home"]
-    plan["wifi"][0]["aerohive_shared"] = True
-    shared = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[])
+    # The default: one shared password on Aerohive; a network that had keys leaves private PSK mode.
+    plan["wifi"][0]["aerohive_ppsk"] = False
+    shared = n.hiveos_commands(plan, _secret, radios={"wifi0": "2.4 GHz"}, bound={}, security_objects={}, managed=[],
+                               managed_users=["hn-tv"], managed_groups=["hn50-home"])  # fmt: skip
     home = dict(shared.groups)["home"]
-    assert "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456" in home
-    assert not any("private-psk" in c or c.startswith("user ") for c in home)
+    assert home[1] == "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456"
+    assert "no ssid home user-group hn50-home" in home and "no security-object home security private-psk" in home
+    assert home.index("no security-object home security private-psk") > home.index("ssid home security-object home")
+    assert not any(c.startswith("user ") for c in home)
+    assert dict(shared.groups)["remove old keys"] == ["no user hn-tv", "no user-group hn50-home"]
     assert any("one shared password" in w for w in shared.warnings)
+    assert n.normalize({"wifi": [{"id": "x", "ssid": "x", "network": "n", "security": "ppsk", "aerohive_shared": True}]})["wifi"][0]["aerohive_ppsk"] is False
 
 
 def test_exos_commands() -> None:

@@ -109,7 +109,10 @@ def normalize(plan: dict[str, Any] | None) -> dict[str, Any]:
         wifi.setdefault("isolate", False)
         wifi.setdefault("max_clients", None)
         wifi.setdefault("enabled", True)
-        wifi.setdefault("aerohive_shared", False)  # per-device keys: one shared password on Aerohive APs instead
+        # Per-device keys on Aerohive APs are opt-in (assumed commands; 0.28.0 left networks open on
+        # an AP460C). Off: Aerohive APs broadcast the network with its own password.
+        wifi.setdefault("aerohive_ppsk", False)
+        wifi.pop("aerohive_shared", None)
     for key in result["keys"]:
         key.setdefault("network", None)
         key.setdefault("mac", None)
@@ -721,7 +724,7 @@ def hiveos_commands(
     network (VLAN) the keys put devices in, one local user per key with the key as its password,
     and the Wi-Fi's security object set to private PSK with those groups. **The command wording is
     assumed** (from HiveManager-made configurations and Extreme's PPSK guide); a network whose
-    ``aerohive_shared`` is set uses one shared password on Aerohive APs instead.
+    ``aerohive_ppsk`` isn't set (the default) uses one shared password on Aerohive APs instead.
 
     ``radios``: wifi0 -> band; ``bound``: SSID -> radios it's on now;
     ``security_objects``: SSID -> its security-object; ``managed``: SSIDs an
@@ -743,9 +746,12 @@ def hiveos_commands(
         net = _net(plan, wifi["network"])
         if net is None:
             continue
-        ppsk = security == "ppsk" and not wifi.get("aerohive_shared")
-        if security == "ppsk" and wifi.get("aerohive_shared"):
-            out.warnings.append(f"{ssid}: one shared password on Aerohive access points (per-device keys only on the others)")
+        ppsk = security == "ppsk" and bool(wifi.get("aerohive_ppsk"))
+        if security == "ppsk" and not ppsk:
+            out.warnings.append(
+                f"{ssid}: one shared password on Aerohive access points (the network's own password, shown with its QR code "
+                "in the Wi-Fi list); per-device keys only on OpenWrt and UniFi access points"
+            )
         if security == "wpa3":
             out.warnings.append(f"{ssid}: WPA3-only isn't set on Aerohive access points yet; skipped here (use WPA2 or WPA2/WPA3)")
             continue
@@ -776,8 +782,8 @@ def hiveos_commands(
         groups: list[str] = []
         if ppsk:
             out.warnings.append(
-                f"{ssid}: per-device keys on Aerohive use assumed commands (local private PSK). If the access point "
-                "rejects them, turn on 'One shared password on Aerohive access points' for this Wi-Fi network"
+                f"{ssid}: per-device keys on Aerohive are experimental (assumed commands). Each network is checked after "
+                "the apply and switched off if it came out without a password"
             )
             cmds.append(f"security-object {q_obj} security private-psk")
             for item in active:
@@ -806,6 +812,10 @@ def hiveos_commands(
         cmds.append(f"ssid {q_ssid}")
         cmds.append(f"ssid {q_ssid} security-object {q_obj}")
         cmds += [f"ssid {q_ssid} user-group {g}" for g in groups]
+        if security == "ppsk" and not ppsk and any(g.endswith(f"-{wifi['id']}") for g in managed_groups or []):
+            # It used per-device keys before: unbind the key groups and leave private PSK mode.
+            cmds += [f"no ssid {q_ssid} user-group {g}" for g in managed_groups or [] if g.endswith(f"-{wifi['id']}")]
+            cmds.append(f"no security-object {q_obj} security private-psk")
         cmds.append(f"ssid {q_ssid} hide-ssid" if wifi.get("hidden") else f"no ssid {q_ssid} hide-ssid")
         if wifi.get("max_clients"):
             cmds.append(f"ssid {q_ssid} max-client {int(wifi['max_clients'])}")

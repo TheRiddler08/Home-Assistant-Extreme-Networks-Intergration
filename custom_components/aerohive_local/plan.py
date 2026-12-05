@@ -34,6 +34,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from . import commands
+from .client import AerohiveError
 from . import netplan
 from . import opnsense_setup
 from . import power
@@ -497,6 +498,7 @@ class PlanManager:
                     failed.append(f"{label}: {self._scrub(str(err), built.secrets)}")
                 else:
                     done.append(label)
+            failed += await self._close_open_networks(coordinator, plan, done)
             await coordinator.async_request_refresh()
             ok_ssids = [s for s in built.managed.get("ssids", []) if s in done]
             previous = self.managed.get(entry_id, {}).get("ssids", [])
@@ -566,6 +568,38 @@ class PlanManager:
         return result
 
     # ------------------------------------------------------------------ onboarding portal
+
+    async def _close_open_networks(self, coordinator: AerohiveCoordinator, plan: dict[str, Any], done: list[str]) -> list[str]:
+        """After an Aerohive apply: any network meant to have a password that came out open is switched off.
+
+        Reads the AP's running configuration back; returns what was found (for the result).
+        """
+        from .parsers import parse_running_config_summary  # noqa: PLC0415
+
+        protected = [w["ssid"] for w in plan["wifi"] if w["security"] != "open" and w["ssid"] in done]
+        if not protected:
+            return []
+        try:
+            summary = parse_running_config_summary(await coordinator.client.run("show running-config", timeout=180))
+        except AerohiveError as err:
+            return [f"couldn't check the networks' security afterwards ({err}); check the Wi-Fi tab"]
+        problems = []
+        for ssid in protected:
+            obj = summary.ssid_security_objects.get(ssid, ssid)
+            suite = (summary.security_suites.get(obj) or "open").lower()
+            if "psk" in suite or "wpa" in suite:
+                continue
+            radios = sorted(r for r, ssids in summary.ssid_bindings.items() if ssid in ssids)
+            if not radios:
+                continue  # not broadcast: nothing to close
+            try:
+                await coordinator.async_apply_cli_plan([f"no interface {r} ssid {commands.quote(ssid, 'SSID')}" for r in radios], [], refresh=False)
+            except HomeAssistantError as err:
+                problems.append(f"{ssid}: came out WITHOUT a password and couldn't be switched off ({err}): turn it off in the Wi-Fi tab")
+                continue
+            problems.append(f"{ssid}: came out without a password on this access point, so it was switched off")
+            _LOGGER.warning("%s: %s came out open after the apply; switched off", coordinator.client.host, ssid)
+        return problems
 
     def _router(self, plan: dict[str, Any] | None = None) -> AerohiveCoordinator | None:
         plan = plan or self.applied or self.plan
@@ -877,7 +911,7 @@ class PlanManager:
             return []
         if not any(w["id"] in wifi_ids and w["security"] == "ppsk" for w in self.applied["wifi"]):
             return []
-        aerohive_keys = any(w["id"] in wifi_ids and w["security"] == "ppsk" and not w.get("aerohive_shared") for w in self.applied["wifi"])
+        aerohive_keys = any(w["id"] in wifi_ids and w["security"] == "ppsk" and w.get("aerohive_ppsk") for w in self.applied["wifi"])
         targets = [
             c for c in _coordinators(self.hass)
             if c.data is not None and c.data.is_wireless and self.role(c, self.applied) == ROLE_AP
