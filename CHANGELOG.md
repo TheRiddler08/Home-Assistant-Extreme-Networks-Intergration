@@ -3,6 +3,16 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.28.2] - 2026-12-06
+
+### Fixed
+- **Aerohive: leaving per-device-key mode left networks open.** On the AP, `no … security
+  private-psk` also resets the network's password setting; the password is now sent again after
+  it, as the last step.
+- **The open-network check switched off networks that weren't open** (homeOB, Guest) when it
+  couldn't read the AP's configuration properly. It now sends the password once more and reads
+  again before switching anything off, and only warns when the configuration can't be read.
+
 ## [0.28.1] - 2026-12-06
 
 ### Fixed (security)

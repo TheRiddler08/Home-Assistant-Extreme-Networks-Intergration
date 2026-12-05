@@ -576,22 +576,51 @@ class PlanManager:
         """
         from .parsers import parse_running_config_summary  # noqa: PLC0415
 
-        protected = [w["ssid"] for w in plan["wifi"] if w["security"] != "open" and w["ssid"] in done]
-        if not protected:
+        wifis = {w["ssid"]: w for w in plan["wifi"] if w["security"] != "open" and w["ssid"] in done}
+        if not wifis:
             return []
+
+        async def read() -> Any:
+            return parse_running_config_summary(await coordinator.client.run("show running-config", timeout=180))
+
+        def open_ones(summary: Any) -> dict[str, list[str]]:
+            found = {}
+            for ssid in wifis:
+                radios = sorted(r for r, ssids in summary.ssid_bindings.items() if ssid in ssids)
+                if not radios:
+                    continue  # not broadcast: nothing to close
+                obj = summary.ssid_security_objects.get(ssid, ssid)
+                suite = (summary.security_suites.get(obj) or "").lower()
+                if "psk" not in suite and "wpa" not in suite:
+                    found[ssid] = radios
+            return found
+
         try:
-            summary = parse_running_config_summary(await coordinator.client.run("show running-config", timeout=180))
+            summary = await read()
         except AerohiveError as err:
             return [f"couldn't check the networks' security afterwards ({err}); check the Wi-Fi tab"]
+        if not summary.security_suites and not summary.ssid_security_objects:
+            # Nothing about security objects in what came back: a read we can't trust.
+            return ["couldn't read the access point's Wi-Fi security back to check it; check the locks in the Wi-Fi tab"]
+        suspects = open_ones(summary)
+        if suspects:
+            # Send the password setting once more, then look again before switching anything off.
+            again = []
+            for ssid in suspects:
+                key = self.secret(f"wifi:{wifis[ssid]['id']}")
+                obj = summary.ssid_security_objects.get(ssid, ssid)
+                if key:
+                    again.append((f"security-object {commands.quote(obj, 'security object')} security protocol-suite "
+                                  f"wpa2-aes-psk ascii-key {commands.quote(key, 'key')}", key))  # fmt: skip
+            if again:
+                try:
+                    await coordinator.async_apply_cli_plan([c for c, _ in again], [k for _, k in again], refresh=False)
+                    summary = await read()
+                except (HomeAssistantError, AerohiveError):
+                    pass
+            suspects = open_ones(summary)
         problems = []
-        for ssid in protected:
-            obj = summary.ssid_security_objects.get(ssid, ssid)
-            suite = (summary.security_suites.get(obj) or "open").lower()
-            if "psk" in suite or "wpa" in suite:
-                continue
-            radios = sorted(r for r, ssids in summary.ssid_bindings.items() if ssid in ssids)
-            if not radios:
-                continue  # not broadcast: nothing to close
+        for ssid, radios in suspects.items():
             try:
                 await coordinator.async_apply_cli_plan([f"no interface {r} ssid {commands.quote(ssid, 'SSID')}" for r in radios], [], refresh=False)
             except HomeAssistantError as err:

@@ -485,3 +485,40 @@ async def test_aerohive_network_that_came_out_open_is_switched_off(hass: HomeAss
     assert not results[0]["ok"]
     assert "home: came out without a password on this access point, so it was switched off" in results[0]["error"]
     assert "no interface wifi0 ssid home" in _client().commands
+
+
+async def test_aerohive_open_network_fixed_by_sending_the_password_again(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    manager = get_plan(hass)
+    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    original = FakeClient.run
+    state = {"fixed": False}
+
+    async def run(self, command, **kwargs):
+        if "security-object home security protocol-suite" in command and self.commands.count("show running-config") >= 1:
+            state["fixed"] = True
+        if command == "show running-config":
+            self.commands.append(command)
+            suite = "security-object home security protocol-suite wpa2-aes-psk ascii-key ***\\n" if state["fixed"] else ""
+            return suite + "ssid home\\nssid home security-object home\\ninterface wifi0 ssid home\\n"
+        return await original(self, command, **kwargs)
+
+    with patch.object(FakeClient, "run", run):
+        results = await manager.async_apply()
+    assert results[0]["ok"], results
+    assert "no interface wifi0 ssid home" not in _client().commands
+
+
+async def test_aerohive_unreadable_config_only_warns(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    manager = get_plan(hass)
+    await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"})
+    original = FakeClient.run
+
+    async def run(self, command, **kwargs):
+        if command == "show running-config":
+            return "interface wifi0 ssid home\\n"  # no security objects at all: can't be trusted
+        return await original(self, command, **kwargs)
+
+    with patch.object(FakeClient, "run", run):
+        results = await manager.async_apply()
+    assert "couldn't read the access point's Wi-Fi security back" in results[0]["error"]
+    assert not any(c.startswith("no interface") for c in _client().commands)

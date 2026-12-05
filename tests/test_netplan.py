@@ -158,6 +158,7 @@ def test_hiveos_commands() -> None:
     assert home[1] == "security-object home security protocol-suite wpa2-aes-psk ascii-key base-key-123456"
     assert "no ssid home user-group hn50-home" in home and "no security-object home security private-psk" in home
     assert home.index("no security-object home security private-psk") > home.index("ssid home security-object home")
+    assert home.index("no security-object home security private-psk") < len(home) - 1 - home[::-1].index(home[1])  # password set again after it
     assert not any(c.startswith("user ") for c in home)
     assert dict(shared.groups)["remove old keys"] == ["no user hn-tv", "no user-group hn50-home"]
     assert any("one shared password" in w for w in shared.warnings)

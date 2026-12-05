@@ -816,6 +816,10 @@ def hiveos_commands(
             # It used per-device keys before: unbind the key groups and leave private PSK mode.
             cmds += [f"no ssid {q_ssid} user-group {g}" for g in managed_groups or [] if g.endswith(f"-{wifi['id']}")]
             cmds.append(f"no security-object {q_obj} security private-psk")
+        if security == "ppsk" and not ppsk and key:
+            # The password setting goes last, so nothing after it can leave the network open
+            # (leaving private-PSK mode resets the security on some firmware).
+            cmds.append(f"security-object {q_obj} security protocol-suite wpa2-aes-psk ascii-key {quote(key, 'key')}")
         cmds.append(f"ssid {q_ssid} hide-ssid" if wifi.get("hidden") else f"no ssid {q_ssid} hide-ssid")
         if wifi.get("max_clients"):
             cmds.append(f"ssid {q_ssid} max-client {int(wifi['max_clients'])}")
