@@ -40,6 +40,9 @@ from .const import (
     DEVICE_TYPE_UNIFI,
     CONF_SITE,
     CONF_DEVICE_MAC,
+    CONF_SERIAL_PORT,
+    CONF_BAUDRATE,
+    BAUDRATES,
     CONF_ENABLE_ALL,
     CONF_ENTRY_TYPE,
     CONF_RAW_SENSORS,
@@ -173,6 +176,29 @@ async def _is_openwrt(client: Any) -> bool:
     return client.dialect == ow.DIALECT_OPENWRT
 
 
+def _serial_ports() -> list[tuple[str, str]]:
+    """Serial ports on this computer: stable /dev/serial/by-id names first."""
+    import glob  # noqa: PLC0415
+    import os  # noqa: PLC0415
+
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for path in sorted(glob.glob("/dev/serial/by-id/*")):
+        found.append((path, os.path.basename(path)))
+        seen.add(os.path.realpath(path))
+    try:
+        from serial.tools import list_ports  # noqa: PLC0415
+
+        for port in list_ports.comports():
+            if os.path.realpath(port.device) not in seen:
+                found.append((port.device, f"{port.device} ({port.description})" if port.description and port.description != "n/a" else port.device))
+    except Exception:  # noqa: BLE001 - pyserial missing or no permission
+        for path in sorted(glob.glob("/dev/ttyUSB*") + glob.glob("/dev/ttyACM*")):
+            if os.path.realpath(path) not in seen:
+                found.append((path, path))
+    return found
+
+
 async def _probe_opnsense(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
     """Read an OPNsense router's identity through its API. Raises AerohiveError subclasses."""
     from . import opnsense as opn  # noqa: PLC0415
@@ -276,7 +302,7 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---------------------------------------------------------------- #
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["scan", "manual", "opnsense", "unifi"])
+        return self.async_show_menu(step_id="user", menu_options=["scan", "manual", "serial", "opnsense", "unifi"])
 
     async def async_step_opnsense(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """An OPNsense router, through its REST API (API key and secret)."""
@@ -312,6 +338,50 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_serial(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A switch on its serial console, through a USB-serial adapter on Home Assistant's computer."""
+        errors: dict[str, str] = {}
+        values = dict(user_input or {})
+        if user_input is not None:
+            port = str(user_input[CONF_SERIAL_PORT]).strip()
+            data = {
+                CONF_HOST: port,
+                CONF_PORT: 0,
+                CONF_SERIAL_PORT: port,
+                CONF_BAUDRATE: int(user_input.get(CONF_BAUDRATE, 9600)),
+                CONF_USERNAME: user_input[CONF_USERNAME].strip(),
+                CONF_PASSWORD: user_input.get(CONF_PASSWORD, ""),
+                CONF_SCAN_INTERVAL: int(user_input.get(CONF_SCAN_INTERVAL, 120)),
+            }
+            info = await self._validate(data, errors)
+            if info is not None:
+                await self.async_set_unique_id(info["mac"] or f"serial-{port}", raise_on_progress=False)
+                self._abort_if_unique_id_configured(updates={CONF_HOST: port, CONF_SERIAL_PORT: port})
+                return self.async_create_entry(title=info.get("hostname") or port, data=data)
+        ports = await self.hass.async_add_executor_job(_serial_ports)
+        options = [SelectOptionDict(value=path, label=label) for path, label in ports]
+        default = values.get(CONF_SERIAL_PORT) or (ports[0][0] if ports else "/dev/ttyUSB0")
+        return self.async_show_form(
+            step_id="serial",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_SERIAL_PORT, default=default): SelectSelector(
+                        SelectSelectorConfig(options=options, custom_value=True, mode=SelectSelectorMode.DROPDOWN)
+                    ),
+                    vol.Optional(CONF_BAUDRATE, default=str(values.get(CONF_BAUDRATE, 9600))): SelectSelector(
+                        SelectSelectorConfig(options=[str(b) for b in BAUDRATES], mode=SelectSelectorMode.DROPDOWN)
+                    ),
+                    vol.Required(CONF_USERNAME, default=values.get(CONF_USERNAME, "admin")): str,
+                    vol.Optional(CONF_PASSWORD, default=""): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                    vol.Optional(CONF_SCAN_INTERVAL, default=values.get(CONF_SCAN_INTERVAL, 120)): vol.All(
+                        vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL)
+                    ),
+                }
+            ),
+            errors=errors,
+            description_placeholders={"found": ", ".join(p for p, _ in ports) or "none found"},
         )
 
     async def async_step_unifi(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

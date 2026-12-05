@@ -102,3 +102,33 @@ only when the device on the other end needs one, and set both ends the same: a m
 The setting is read back from the device (ExtremeXOS `show ports configuration`; SR and HiveOS
 from the running configuration), and saved like any other change. Changing an uplink's speed
 asks first, because a mismatch can cut Home Assistant off from the switch.
+
+## Managing a switch over its serial console
+
+A switch without SSH (e.g. a Summit X450e on ExtremeXOS 12.x without the SSH module), or one
+you'd rather keep off the network, can be managed entirely through its **console port**:
+
+1. Plug a **USB-serial adapter** into the computer running Home Assistant and connect the
+   switch's console cable to it (the X450e's console is RJ45 or DB9; 9600 baud, 8N1).
+2. **Home Assistant in Docker:** pass the adapter into the container, and restart it:
+   ```yaml
+   devices:
+     - /dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A1B2C3-if00-port0:/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_A1B2C3-if00-port0
+   ```
+   (`ls /dev/serial/by-id/` on the host shows the adapter's name; `--device` with `docker run`.)
+   Home Assistant OS sees adapters by itself.
+3. **Settings → Devices & services → Add integration → Aerohive, Extreme Networks & OpenWrt →
+   Switch on its serial console (USB-serial adapter)**: choose the port (prefer the
+   `/dev/serial/by-id/…` name, it doesn't change), the speed (9600 unless you changed it), and
+   the switch's username and password (`admin`, empty password on a new X450e).
+
+Home Assistant logs in on the console (answering `login:` and `password:`), turns paging off,
+and then uses the same commands as over SSH: everything works the same, including VLANs in
+the network setup. Notes:
+
+- **It's slow:** 9600 baud is about 1 KB a second, so the update interval defaults to 120 seconds
+  and reading the full configuration (backups) takes a minute. A faster console speed on the
+  switch, if it offers one, helps (then choose the same speed here).
+- **One user at a time:** while Home Assistant uses the console, don't use it from a terminal at
+  the same time. Home Assistant logs out when the device is removed or Home Assistant stops.
+- A wrong username or password is reported straight away.

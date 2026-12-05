@@ -74,6 +74,8 @@ ENCRYPTION_ALGS = [
 ]
 
 CONNECT_TIMEOUT = 20
+SERIAL_CONNECT_TIMEOUT = 40  # logging in on a console takes a few seconds more
+SERIAL_COMMAND_TIMEOUT = 120  # 9600 baud is about 1 KB a second
 COMMAND_TIMEOUT = 45
 MIN_COMMAND_INTERVAL = 0.3  # seconds between commands, be gentle with BR100
 SWITCH_COMMAND_INTERVAL = 0.05  # SR and ExtremeXOS switches
@@ -105,8 +107,47 @@ class AerohiveCommandError(AerohiveError):
         self.device_message = redact(message)
 
 
+class _SerialStdin:
+    def __init__(self, writer: asyncio.StreamWriter) -> None:
+        self._writer = writer
+
+    def write(self, data: str) -> None:
+        # A console line ends with carriage return (the Enter key), like a terminal sends.
+        self._writer.write(data.replace("\r\n", "\r").replace("\n", "\r").encode("utf-8", "replace"))
+
+
+class _SerialStdout:
+    def __init__(self, reader: asyncio.StreamReader) -> None:
+        import codecs  # noqa: PLC0415
+
+        self._reader = reader
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+
+    async def read(self, size: int) -> str:
+        data = await self._reader.read(size)
+        return self._decoder.decode(data) if data else ""
+
+
+class _SerialSession:
+    """A serial console that looks like the SSH process + connection the client otherwise uses."""
+
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        self.stdin = _SerialStdin(writer)
+        self.stdout = _SerialStdout(reader)
+        self._writer = writer
+
+    def close(self) -> None:
+        self._writer.close()
+
+    async def wait_closed(self) -> None:
+        try:
+            await self._writer.wait_closed()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 class AerohiveClient:
-    """One persistent CLI session to one device."""
+    """One persistent CLI session to one device (over SSH, or a serial console)."""
 
     def __init__(
         self,
@@ -119,7 +160,14 @@ class AerohiveClient:
         connect_timeout: float = CONNECT_TIMEOUT,
         command_timeout: float = COMMAND_TIMEOUT,
         min_interval: float = MIN_COMMAND_INTERVAL,
+        serial_port: str | None = None,
+        baudrate: int = 9600,
     ) -> None:
+        self._serial_port = serial_port
+        self._baudrate = baudrate
+        if serial_port:  # a console at 9600 baud is slow: give long outputs time
+            command_timeout = max(command_timeout, SERIAL_COMMAND_TIMEOUT)
+            connect_timeout = max(connect_timeout, SERIAL_CONNECT_TIMEOUT)
         self._host = host
         self._port = port
         self._username = username
@@ -151,7 +199,38 @@ class AerohiveClient:
     # Connection management
     # ------------------------------------------------------------------ #
 
+    async def _open_serial(self) -> str:
+        """Open the serial console and get to the CLI prompt (logging in if it asks)."""
+        try:
+            import serial_asyncio_fast  # noqa: PLC0415
+
+            reader, writer = await asyncio.wait_for(
+                serial_asyncio_fast.open_serial_connection(url=self._serial_port, baudrate=self._baudrate),
+                self._connect_timeout,
+            )
+        except (OSError, TimeoutError, ImportError, ValueError) as err:
+            raise AerohiveConnectionError(f"Cannot open the serial port {self._serial_port}: {err}") from err
+        session = _SerialSession(reader, writer)
+        self._conn = session  # type: ignore[assignment]
+        self._proc = session  # type: ignore[assignment]
+        try:
+            # The console may be idle at a prompt, at "login:", or half-way through a line:
+            # cancel the line and ask for a fresh prompt.
+            self._write("\x15\r")
+            return await self._read_until_prompt(self._connect_timeout)
+        except AerohiveError:
+            await self._close()
+            raise
+
     async def _open(self) -> None:
+        if self._serial_port:
+            banner = await self._open_serial()
+        else:
+            banner = await self._open_ssh()
+        self._after_login(banner)
+        await self._after_login_commands()
+
+    async def _open_ssh(self) -> str:
         _LOGGER.debug("Connecting to %s:%s", self._host, self._port)
         options: dict[str, Any] = {
             "port": self._port,
@@ -196,10 +275,12 @@ class AerohiveClient:
         self._conn = conn
         self._proc = proc
         try:
-            banner = await self._read_until_prompt(self._connect_timeout)
+            return await self._read_until_prompt(self._connect_timeout)
         except AerohiveError:
             await self._close()
             raise
+
+    def _after_login(self, banner: str) -> None:
         match = PROMPT_RE.search(clean_output(banner).rstrip(" \t"))
         if match:
             self.hostname = prompt_host(match)
@@ -214,6 +295,7 @@ class AerohiveClient:
                 self.dialect = DIALECT_HIVEOS
         _LOGGER.debug("Connected to %s (prompt %s%s)", self._host, self.hostname, self.prompt_mode)
 
+    async def _after_login_commands(self) -> None:
         # Switch CLIs may start in user mode ("(AH-Switch) >"): enter privileged mode.
         if self.prompt_mode == ">":
             await self._enable()
@@ -302,6 +384,12 @@ class AerohiveClient:
 
     async def close(self) -> None:
         async with self._lock:
+            if self._serial_port and self._proc is not None:
+                try:  # don't leave the console logged in
+                    self._write("exit\n")
+                    await asyncio.sleep(0.5)
+                except AerohiveError:
+                    pass
             await self._close()
 
     # ------------------------------------------------------------------ #
@@ -339,6 +427,7 @@ class AerohiveClient:
         buf = ""
         confirm_from = 0
         logins = 0
+        sent_password = False
         while True:
             remaining = deadline - loop.time()
             if remaining <= 0:
@@ -360,6 +449,9 @@ class AerohiveClient:
                 continue
 
             tail = buf[confirm_from:]
+            if sent_password and re.search(r"(?:^|\n)\s*(?:user|username|login)\s*:\s*$", tail, re.IGNORECASE):
+                # Asked to log in again right after the password: a console refusing it.
+                raise AerohiveAuthError(f"{self._host} refused the username or password")
             if logins < 4 and re.search(r"(?:^|\n)\s*(?:user|username|login)\s*:\s*$", tail, re.IGNORECASE):
                 self._write(self._username + "\n")
                 confirm_from = len(buf)
@@ -369,6 +461,7 @@ class AerohiveClient:
                 self._write((password if password is not None else (self._password or "")) + "\n")
                 confirm_from = len(buf)
                 logins += 1
+                sent_password = bool(self._serial_port) and password is None
                 continue
 
             if confirm:

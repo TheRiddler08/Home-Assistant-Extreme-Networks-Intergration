@@ -73,7 +73,8 @@
   "requirements": [
     "asyncssh>=2.21.0",
     "segno>=1.6.1",
-    "aiooui>=0.1.9"
+    "aiooui>=0.1.9",
+    "pyserial-asyncio-fast>=0.11"
   ],
-  "version": "0.26.3"
+  "version": "0.27.0"
 }

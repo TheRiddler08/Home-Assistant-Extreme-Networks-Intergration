@@ -8,7 +8,8 @@
           "scan": "Scan my network",
           "manual": "Enter IP address manually",
           "opnsense": "OPNsense router (API key)",
-          "unifi": "UniFi access points and switches (UniFi controller)"
+          "unifi": "UniFi access points and switches (UniFi controller)",
+          "serial": "Switch on its serial console (USB-serial adapter)"
         }
       },
       "manual": {
@@ -108,6 +109,22 @@
         "description": "Each access point and switch is added as its own device.",
         "data": {
           "devices": "Devices"
+        }
+      },
+      "serial": {
+        "title": "Serial console",
+        "description": "For a switch managed only through its console port: plug a USB-serial adapter into the computer running Home Assistant and the console cable into the switch. Ports found: {found}. With Home Assistant in Docker, pass the adapter into the container first (devices: /dev/ttyUSB0).",
+        "data": {
+          "serial_port": "Serial port",
+          "baudrate": "Speed (baud)",
+          "username": "Username",
+          "password": "Password",
+          "scan_interval": "Update interval (seconds)"
+        },
+        "data_description": {
+          "serial_port": "Prefer a /dev/serial/by-id/... name: it doesn't change when adapters are plugged in a different order",
+          "baudrate": "9600 unless you changed the switch's console speed",
+          "scan_interval": "At least 120 recommended: a console at 9600 baud reads about 1 KB a second"
         }
       }
     },

@@ -3,6 +3,15 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.27.0] - 2026-12-06
+
+### Added
+- **Switches over their serial console** (a USB-serial adapter on Home Assistant's computer), for
+  a switch without SSH such as a Summit X450e on ExtremeXOS 12.x: *Add integration → Switch on its
+  serial console*, pick the port and speed, and log in with the switch's account. Home Assistant
+  logs in on the console, turns paging off and works as over SSH; it logs out when it stops.
+  [Details](docs/switches.md#managing-a-switch-over-its-serial-console)
+
 ## [0.26.3] - 2026-12-05
 
 ### Fixed

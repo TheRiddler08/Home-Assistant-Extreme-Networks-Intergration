@@ -49,6 +49,8 @@ from .const import (
     DEVICE_TYPE_UNIFI,
     CONF_SITE,
     CONF_DEVICE_MAC,
+    CONF_SERIAL_PORT,
+    CONF_BAUDRATE,
     ATTR_COMMAND,
     ATTR_DEVICE_ID,
     ATTR_MAC,
@@ -215,6 +217,11 @@ async def async_create_client(hass: HomeAssistant, data: dict[str, Any]) -> Aero
             data[CONF_API_SECRET],
             verify_ssl=data.get(CONF_VERIFY_SSL, False),
         )
+    if data.get(CONF_SERIAL_PORT):
+        return AerohiveClient(
+            data[CONF_SERIAL_PORT], 0, data[CONF_USERNAME], data.get(CONF_PASSWORD) or None,
+            serial_port=data[CONF_SERIAL_PORT], baudrate=int(data.get(CONF_BAUDRATE, 9600)),
+        )  # fmt: skip
     key = None
     if data.get(CONF_SSH_KEY):
         key = await hass.async_add_executor_job(load_client_key, data[CONF_SSH_KEY])
