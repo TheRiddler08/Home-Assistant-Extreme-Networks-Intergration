@@ -246,6 +246,7 @@ class AerohiveData:
     # States set by Home Assistant that the device accepted but hasn't been read back yet:
     # ("port", name) / ("poe", name) / ("ssid", ssid, radio) / ("hidden", ssid) -> bool.
     overrides: dict[tuple[str, ...], bool] = field(default_factory=dict)
+    configured_uplinks: set[str] = field(default_factory=set)  # trunk ports set in the network setup
     save_error: str | None = None
     panel: PanelExtras = field(default_factory=PanelExtras)
 
@@ -281,8 +282,10 @@ class AerohiveData:
         An LLDP neighbour that is a bridge/router (and not an AP) marks an
         uplink; without LLDP, a port with many learned MACs is assumed to be one.
         """
-        # Ports the reader already knows lead upstream (OpenWrt's WAN port).
+        # Ports the reader already knows lead upstream (OpenWrt's WAN port), and the trunk
+        # ports set in the network setup (they lead to the router, switches and access points).
         uplinks: set[str] = {n for n, i in self.interfaces.items() if i.extra.get("uplink") == "yes"}
+        uplinks |= {p for p in self.configured_uplinks if p in self.interfaces}
         counts: dict[str, int] = {}
         for entry in self.fdb:
             if entry.port:
@@ -519,6 +522,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         self._opn_leases: dict[str, tuple[str | None, str | None]] = {}  # OPNsense DHCP: MAC -> (IP, hostname)
         self._port_speed_cfg: dict[str, tuple[str, str]] = {}  # ExtremeXOS: from show ports configuration
         self._speed_overrides: dict[str, tuple[str, str]] = {}  # set from HA, until the device is read again
+        self.configured_uplinks: set[str] = set()  # trunk ports from the network setup (set by plan.py)
         self._unifi_device: Any = None  # UniFi: the device as the controller last reported it
         self._unifi_wlans: dict[str, Any] = {}
         self._opn_ports: dict[str, Any] = {}  # OPNsense: physical ports by device (igc0 -> opn.Port)
@@ -606,6 +610,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         # the changes made while this poll was already running.
         self._overrides = {k: v for k, v in self._overrides.items() if v[1] >= started}
         data.overrides = {k: v[0] for k, v in self._overrides.items()}
+        data.configured_uplinks = set(self.configured_uplinks)
         data.save_error = self._save_error
         if self._save_pending:
             if data.config_unsaved:

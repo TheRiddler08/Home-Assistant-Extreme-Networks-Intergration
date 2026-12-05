@@ -252,6 +252,7 @@ class PlanManager:
             keep = netplan.secret_refs(plan) | (netplan.secret_refs(self.applied) if self.applied else set())
             self._secrets = {ref: token for ref, token in self._secrets.items() if ref in keep}
             self.plan = plan
+            self.sync_uplinks()
             self._log("plan_saved", f"{len(plan['networks'])} networks, {len(plan['wifi'])} Wi-Fi, {len(plan['keys'])} keys", user)
             await self._async_save()
         return netplan.validate(plan, self.secret)
@@ -1064,6 +1065,7 @@ class PlanManager:
 
     async def _async_tick(self, _now: Any = None) -> None:
         now = dt_util.utcnow()
+        self.sync_uplinks()  # also for switches that came online after the setup was saved
         if self.plan["power"].get("enabled"):
             await self._async_power_check()  # also without state changes (a missed event, a restart)
         await self._async_rotation_tick(now)
@@ -1179,6 +1181,42 @@ class PlanManager:
             plan = copy.deepcopy(self.plan)
             plan["forwards"] = checked
             return await self._async_extras(plan, "port_forwards", f"{len(checked)} port forward(s)", user)
+
+    # ------------------------------------------------------------------ uplinks from the setup
+
+    @staticmethod
+    def _trunk_names(spec: str, available: list[str]) -> set[str]:
+        """'47-48' / '9-10' / '1/0/9' -> the switch's port names (unknown ports are skipped)."""
+        names: set[str] = set()
+        has_units = any("/" in p for p in available)
+        for token in str(spec or "").replace(" ", "").split(","):
+            if not token:
+                continue
+            if has_units:
+                try:
+                    names |= set(netplan.expand_ports(token, available))
+                except ValueError:
+                    continue
+                continue
+            first, _, last = token.partition("-")
+            if first.isdigit() and (not last or last.isdigit()):
+                names |= {str(n) for n in range(int(first), int(last or first) + 1)}
+            elif token in available:
+                names.add(token)
+        return {n for n in names if n in available}
+
+    @callback
+    def sync_uplinks(self) -> None:
+        """Tell each switch which of its ports are trunk ports in the setup (shown as uplinks)."""
+        trunks = self.plan["devices"].get("switch_trunks") or {}
+        for c in _coordinators(self.hass):
+            available = c.data.ports() if c.data is not None else []
+            wanted = self._trunk_names(trunks.get(c.config_entry.entry_id, ""), available)
+            if wanted != c.configured_uplinks:
+                c.configured_uplinks = wanted
+                if c.data is not None:
+                    c.data.configured_uplinks = set(wanted)
+                    c.async_update_listeners()
 
     # ------------------------------------------------------------------ UPS power protection
 

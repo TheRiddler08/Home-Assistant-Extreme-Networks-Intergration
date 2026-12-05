@@ -3,6 +3,14 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.27.1] - 2026-12-06
+
+### Fixed
+- **A switch's uplink is now marked from the network setup's trunk ports.** Before, a port was
+  only shown as uplink when LLDP said a switch or router was on the other end, or when many
+  devices were learned on it, which a new network or an older switch without LLDP doesn't give.
+  Trunk ports also get the uplink protection (turning one off needs `force`).
+
 ## [0.27.0] - 2026-12-06
 
 ### Added

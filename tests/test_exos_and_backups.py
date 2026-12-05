@@ -700,3 +700,22 @@ async def test_exos_front_panel_hardware(hass: HomeAssistant, hass_ws_client, ex
     assert hw["console"] is True and hw["mgmt"] == {"link": True, "ip": None}
     assert hw["psus"] == [{"name": "PSU 1", "state": "Powered On"}, {"name": "PSU 2", "state": "Empty"}]
     assert hw["usb"] is None  # not reported: unknown, not "none"
+
+
+async def test_trunk_ports_from_the_setup_are_uplinks(hass: HomeAssistant, exos_entry) -> None:
+    from custom_components.aerohive_local.plan import PlanManager, get_plan
+    from custom_components.aerohive_local.snapshot import network_snapshot
+
+    assert PlanManager._trunk_names("47-48,9", [str(n) for n in range(1, 53)]) == {"9", "47", "48"}
+    assert PlanManager._trunk_names("9-10", ["1/0/9", "1/0/10", "1/0/11"]) == {"1/0/9", "1/0/10"}
+    assert PlanManager._trunk_names("60, bogus", ["1", "2"]) == set()
+
+    coordinator = exos_entry.runtime_data
+    port = next(p for p in coordinator.data.ports() if p not in coordinator.data.uplink_ports())
+    manager = get_plan(hass)
+    await manager.async_save_plan({"networks": [], "devices": {"switch_trunks": {exos_entry.entry_id: port}}}, {})
+    assert port in coordinator.data.uplink_ports()
+    device = next(d for d in network_snapshot(hass)["devices"] if d["entry_id"] == exos_entry.entry_id)
+    assert next(p for p in device["ports"] if p["name"] == port)["uplink"] is True
+    await coordinator.async_refresh()  # survives the next read of the switch
+    assert port in coordinator.data.uplink_ports()
