@@ -3,6 +3,15 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.26.3] - 2026-12-05
+
+### Fixed
+- **Removing the integration leaves nothing behind.** Deleting the last device also deletes the
+  *Aerohive Network* overview entry (and with it its device). A deleted overview entry is no
+  longer created again on the next restart.
+- **Old devices can be deleted from their device page** (⋮ → Delete). A device's own main device
+  goes away by deleting its entry.
+
 ## [0.26.2] - 2026-12-05
 
 ### Fixed

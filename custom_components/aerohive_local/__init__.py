@@ -470,6 +470,8 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     )
     hass.services.async_register(DOMAIN, "unblock_client", unblock_client, vol.Schema({vol.Required("mac"): cv.string}))
 
+    prefs = await _prefs_store(hass).async_load() or {}
+    hass.data[OVERVIEW_REMOVED] = bool(prefs.get("overview_removed"))
     websocket_api.async_register(hass)
     await wifi.async_setup_timers(hass)
     await plan_mod.async_setup_plan(hass)
@@ -518,9 +520,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: AerohiveConfigEntry) -> 
     return True
 
 
+OVERVIEW_REMOVED = f"{DOMAIN}_overview_removed"
+
+
+def _prefs_store(hass: HomeAssistant) -> Any:
+    from homeassistant.helpers.storage import Store  # noqa: PLC0415
+
+    return Store(hass, 1, f"{DOMAIN}.prefs")
+
+
 def _ensure_overview_entry(hass: HomeAssistant) -> None:
-    """Create the 'Aerohive Network' overview entry once (it can be disabled, not re-added)."""
+    """Create the 'Aerohive Network' overview entry once. Not again after you deleted it."""
     overview_entries = [e for e in hass.config_entries.async_entries(DOMAIN, include_ignore=True) if is_overview(e)]
+    if not overview_entries and hass.data.get(OVERVIEW_REMOVED):
+        return
     for overview in overview_entries:
         # A device just finished loading: let the overview pick it up now, not in 15 s.
         if overview.state is ConfigEntryState.LOADED:
@@ -581,9 +594,31 @@ async def _async_update_listener(hass: HomeAssistant, entry: AerohiveConfigEntry
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AerohiveConfigEntry) -> None:
-    """Remove this device's repair issues (backups are kept on disk)."""
+    """Remove this device's repair issues (backups are kept on disk).
+
+    Deleting the overview entry is remembered, so it isn't created again; deleting the last
+    device removes the overview entry too (and forgets that), so nothing of the integration stays.
+    """
     for kind in ("config_changed_after_reboot", "boot_config_problem"):
         ir.async_delete_issue(hass, DOMAIN, f"{kind}_{entry.entry_id}")
+    others = [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != entry.entry_id]
+    devices_left = [e for e in others if not is_overview(e)]
+    if is_overview(entry):
+        if devices_left:
+            hass.data[OVERVIEW_REMOVED] = True
+            await _prefs_store(hass).async_save({"overview_removed": True})
+        return
+    if not devices_left:
+        hass.data[OVERVIEW_REMOVED] = False
+        await _prefs_store(hass).async_save({"overview_removed": False})
+        for overview in others:
+            hass.async_create_task(hass.config_entries.async_remove(overview.entry_id))
+
+
+async def async_remove_config_entry_device(hass: HomeAssistant, entry: AerohiveConfigEntry, device: dr.DeviceEntry) -> bool:
+    """Let old devices be deleted from the device page (not the entry's own device: delete the entry for that)."""
+    own = {(DOMAIN, entry.unique_id or ""), (DOMAIN, "overview")}
+    return not (set(device.identifiers) & own)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: AerohiveConfigEntry) -> bool:

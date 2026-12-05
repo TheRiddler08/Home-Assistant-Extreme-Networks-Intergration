@@ -536,3 +536,27 @@ async def test_migration_enables_wifi_key_and_port_switches(hass: HomeAssistant)
     assert registry.async_get(psk.entity_id).disabled_by is None
     assert registry.async_get(raw.entity_id).disabled_by is er.RegistryEntryDisabler.INTEGRATION
     assert registry.async_get(mine.entity_id).disabled_by is er.RegistryEntryDisabler.USER
+
+
+async def test_removing_the_integration_leaves_nothing(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    from custom_components.aerohive_local import async_remove_config_entry_device
+
+    await hass.async_block_till_done()
+    overview = next(e for e in hass.config_entries.async_entries(DOMAIN) if e.data.get("entry_type") == "overview")
+    registry = dr.async_get(hass)
+    own = next(d for d in dr.async_entries_for_config_entry(registry, entry.entry_id) if (DOMAIN, entry.unique_id) in d.identifiers)
+    assert await async_remove_config_entry_device(hass, entry, own) is False  # delete the entry for that one
+    stale = registry.async_get_or_create(config_entry_id=entry.entry_id, identifiers={(DOMAIN, "old-client")})
+    assert await async_remove_config_entry_device(hass, entry, stale) is True
+
+    # The overview entry, once deleted, isn't created again on a restart.
+    assert await hass.config_entries.async_remove(overview.entry_id)
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert not [e for e in hass.config_entries.async_entries(DOMAIN) if e.data.get("entry_type") == "overview"]
+
+    # Deleting the last device removes everything of the integration.
+    assert await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_entries(DOMAIN) == []
+    assert not [d for d in registry.devices.values() if any(i[0] == DOMAIN for i in d.identifiers)]
