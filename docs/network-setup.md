@@ -118,6 +118,8 @@ Setup tab says so.
   physical port, e.g. `igc1`; `br-lan` or empty means its LAN port.
 - **Trunk ports** on each ExtremeXOS or SR switch: the ports to the router and access points;
   every VLAN is tagged on them. Port numbers like `47-48` (SR switches also take `1/0/9`).
+- **Access ports** of each network (in the network's dialog, one field per switch, UniFi
+  switches included): the ports whose devices are on that network only.
 - **Access points** that broadcast the Wi-Fi (all by default).
 - **Access point only** (OpenWrt devices that aren't the router, e.g. your old router once a
   new one takes over): turns off its own router functions. Its LAN DHCP server (and IPv6
@@ -127,6 +129,17 @@ Setup tab says so.
   disabled. Plug it into the main router or the switch with a **LAN** port. It then carries the
   VLANs and Wi-Fi like any other access point. Turning the option off again doesn't turn the
   router functions back on: do that in LuCI (or reset the device).
+
+### Changing one port later
+
+You don't need the Setup tab to move a single port. In the **Devices** tab, open the switch and
+click the port: **Network (VLAN)** lists the switch's default network (VLAN 1), every network of
+the setup, and *All networks, tagged* (a trunk port, toward the router, another switch or an
+access point). **Apply** changes that port on the switch at once (the network's VLAN is created
+on the switch first if it isn't there yet) and records it in the setup, so the next full apply
+keeps it. Changing an uplink or trunk port to a single network asks first: it can cut the switch
+off. On UniFi switches the choice is a network or *All networks* (UniFi's default); the
+setup must have been applied once so the networks exist on the controller.
 
 ## What each device does
 

@@ -78,7 +78,7 @@ check((await panel().locator('input[data-choice="save"]').count()) === 2, "reboo
 await panel().locator('input[data-choice="save"][value="discard"]').check();
 await panel().locator('[data-action="reboot-confirm"]').click();
 await page.waitForTimeout(800);
-const calls = await page.evaluate(() => window.serviceCalls.map((c) => [c.service, c.data]));
+const calls = await page.evaluate(() => window.serviceCalls.map((c) => [c.service, c.data]).filter((c) => c[0] !== "plan/get")); // the port dialog reads the setup (network choice)
 check(JSON.stringify(calls.map((c) => c[0])) === JSON.stringify(["set_poe", "set_port_description", "reboot"]), `actions sent: ${JSON.stringify(calls)}`);
 check(calls[2] && calls[2][1].save_changes === false && calls[2][1].confirm === true, "reboot without saving sends save_changes: false");
 await page.close();

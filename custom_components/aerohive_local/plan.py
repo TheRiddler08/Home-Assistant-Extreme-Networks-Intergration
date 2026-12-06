@@ -19,6 +19,7 @@ import asyncio
 import copy
 import logging
 import os
+import re
 import secrets as pysecrets
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -308,6 +309,7 @@ class PlanManager:
                     "wireless": bool(data and data.is_wireless),
                     "router_capable": c.is_openwrt or c.is_opnsense,
                     "note": note,
+                    "port_networks": self.port_networks(c) if self.role(c) == ROLE_SWITCH else {},
                 }
             )
         # Added but not running (wrong key, unreachable, still retrying): listed with why, so it
@@ -1300,6 +1302,116 @@ class PlanManager:
                 if c.data is not None:
                     c.data.configured_uplinks = set(wanted)
                     c.async_update_listeners()
+
+    # ------------------------------------------------------------------ one port's network, after the setup
+
+    def port_networks(self, coordinator: AerohiveCoordinator, plan: dict[str, Any] | None = None) -> dict[str, str]:
+        """Switch port -> the network id it carries in the setup, or "trunk" (every network)."""
+        plan = plan or self.plan
+        entry_id = coordinator.config_entry.entry_id
+        available = coordinator.data.ports() if coordinator.data is not None else []
+        result = {p: "trunk" for p in self._trunk_names((plan["devices"].get("switch_trunks") or {}).get(entry_id, ""), available)}
+        for net in plan["networks"]:
+            for port in self._trunk_names((net.get("switch_ports") or {}).get(entry_id, ""), available):
+                result.setdefault(port, net["id"])
+        return result
+
+    @staticmethod
+    def _port_key(name: str) -> list[int]:
+        return [int(x) for x in re.findall(r"\d+", name)]
+
+    def _with_port(self, plan: dict[str, Any], coordinator: AerohiveCoordinator, port: str, network: str | None) -> dict[str, Any]:
+        """A copy of the plan with ``port`` of this switch moved to ``network``."""
+        plan = copy.deepcopy(plan)
+        entry_id = coordinator.config_entry.entry_id
+        available = coordinator.data.ports()
+
+        def edit(spec: str, add: bool) -> str:
+            # Ports this switch didn't report (yet) stay in the setup as they were written.
+            names: set[str] = set()
+            unknown: list[str] = []
+            for token in str(spec or "").replace(" ", "").split(","):
+                if not token:
+                    continue
+                first, _, last = token.partition("-")
+                if "/" not in token and first.isdigit() and (not last or last.isdigit()):
+                    names |= {str(n) for n in range(int(first), int(last or first) + 1)}
+                elif found := self._trunk_names(token, available):
+                    names |= found
+                else:
+                    unknown.append(token)
+            names.discard(port)
+            if add:
+                names.add(port)
+            return ",".join(filter(None, [netplan.compress_ports(sorted(names, key=self._port_key)), *unknown]))
+
+        trunks = plan["devices"].setdefault("switch_trunks", {})
+        trunks[entry_id] = edit(trunks.get(entry_id, ""), network == "trunk")
+        for net in plan["networks"]:
+            ports = net.setdefault("switch_ports", {})
+            ports[entry_id] = edit(ports.get(entry_id, ""), net["id"] == network)
+        for key in ("switch_trunks",):
+            plan["devices"][key] = {k: v for k, v in plan["devices"][key].items() if v}
+        for net in plan["networks"]:
+            net["switch_ports"] = {k: v for k, v in net["switch_ports"].items() if v}
+        return plan
+
+    async def async_set_port_network(
+        self, entry_id: str, port: str, network: str | None, force: bool = False, user: str | None = None
+    ) -> list[str]:
+        """Put one switch port on a network (None: the switch's default; "trunk": every network, tagged) right away."""
+        coordinator = next((c for c in _coordinators(self.hass) if c.config_entry.entry_id == entry_id), None)
+        if coordinator is None or coordinator.data is None or not coordinator.last_update_success:
+            raise HomeAssistantError("That switch isn't reachable right now")
+        if self.role(coordinator) != ROLE_SWITCH:
+            raise HomeAssistantError(f"{coordinator.config_entry.title} isn't a switch in the network setup")
+        data = coordinator.data
+        if port not in data.ports():
+            raise HomeAssistantError(f"Port {port} isn't on {coordinator.config_entry.title}")
+        if network not in (None, "trunk") and not any(n["id"] == network for n in self.plan["networks"]):
+            raise HomeAssistantError("That network isn't in the setup (save the setup first)")
+        name = data.hostname or coordinator.config_entry.title
+        if network != "trunk" and not force and port in data.uplink_ports() and not getattr(coordinator.client, "is_serial", False):
+            raise HomeAssistantError(
+                f"Port {port} leads to the router or another switch (uplink). Changing it can cut {name} "
+                "and everything behind it off the network. Confirm to change it anyway."
+            )
+        label = "every network (trunk)" if network == "trunk" else next(
+            (n["name"] for n in self.plan["networks"] if n["id"] == network), "the switch's default network (VLAN 1)"
+        )
+        async with self._lock:
+            if coordinator.is_unifi:
+                if self.applied is None:
+                    raise HomeAssistantError("Apply the network setup once first: the networks don't exist on the UniFi controller yet")
+                key, leader, switches = self._unifi_group(coordinator, self.applied)
+                applied = self._with_port(self.applied, coordinator, port, network)
+                try:
+                    _, notes, managed = await unifi_setup.async_apply(
+                        leader.client.controller,  # type: ignore[attr-defined]
+                        applied, self.secret, {e: mac for e, (_, mac) in switches.items()}, self.managed.get(key, {}), dt_util.utcnow(),
+                    )  # fmt: skip
+                except unifi_setup.SetupError as err:
+                    raise HomeAssistantError(f"UniFi controller: {err}") from err
+                self.managed[key] = managed
+                done = [f"{name} port {port}: {label}", *[f"note: {n}" for n in notes]]
+                await coordinator.async_request_refresh()
+            else:
+                kind = "switch" if data.cli == commands.DIALECT_SWITCH else "exos"
+                vlans = {v.name: v.vid for v in data.vlans.values()}
+                try:
+                    cmds = netplan.port_vlan_commands(kind, port, network, self.plan, vlans)
+                except ValueError as err:
+                    raise HomeAssistantError(str(err)) from err
+                await coordinator.async_apply_cli_plan(cmds, [])
+                done = [f"{name} port {port}: {label}"]
+                applied = self._with_port(self.applied, coordinator, port, network) if self.applied is not None else None
+            self.plan = self._with_port(self.plan, coordinator, port, network)
+            if self.applied is not None and applied is not None:
+                self.applied = applied
+            self.sync_uplinks()
+            self._log("port_network", f"{name} port {port}: {label}", user)
+            await self._async_save()
+        return done
 
     # ------------------------------------------------------------------ UPS power protection
 

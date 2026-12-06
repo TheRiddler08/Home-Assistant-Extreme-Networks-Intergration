@@ -3,6 +3,17 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.29.0] - 2026-12-07
+
+### Added
+- **A port's network (VLAN) can be changed after the setup.** Each switch port's dialog in the
+  Devices tab has a **Network (VLAN)** choice: the switch's default network, a network of the
+  setup, or all networks tagged (trunk). It changes that port on the switch right away
+  (ExtremeXOS, SR switches, UniFi through its controller) and keeps it in the network setup.
+  Uplink and trunk ports ask before they're moved to a single network (not over a serial
+  console, which can't be cut off).
+- **UniFi switches** have access-port fields in each network's dialog of the Setup tab too.
+
 ## [0.28.4] - 2026-12-07
 
 ### Fixed

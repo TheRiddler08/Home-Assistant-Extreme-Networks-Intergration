@@ -195,6 +195,11 @@ class AerohiveClient:
     def connected(self) -> bool:
         return self._proc is not None and self._conn is not None
 
+    @property
+    def is_serial(self) -> bool:
+        """Managed over its serial console (not over the network)."""
+        return bool(self._serial_port)
+
     # ------------------------------------------------------------------ #
     # Connection management
     # ------------------------------------------------------------------ #

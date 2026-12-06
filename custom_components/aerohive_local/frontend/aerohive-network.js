@@ -1365,6 +1365,36 @@ class AerohiveBase extends HTMLElement {
       </section>`;
   }
 
+  _portNetworkSection(device, port, d, busy) {
+    if (!this._isAdmin() || !this._hass) return "";
+    const s = this._setupState();
+    if (!s.state) {
+      if (!s.loading && !s.error) this._setupLoad();
+      return "";
+    }
+    const dev = (s.state.devices || []).find((x) => x.entry_id === device.entry_id);
+    if (!dev || dev.role !== "switch") return "";
+    const nets = (s.state.plan && s.state.plan.networks) || [];
+    const unifi = dev.kind === "unifi";
+    let current = (dev.port_networks || {})[port.name] || "";
+    if (unifi && current === "trunk") current = "";
+    const chosen = d.network ?? current;
+    const options = [
+      ["", unifi ? "All networks (UniFi default)" : "Default network (VLAN 1)"],
+      ...nets.map((n) => [n.id, `${n.name} (VLAN ${n.vlan})`]),
+      ...(unifi ? [] : [["trunk", "All networks, tagged (trunk: to the router, a switch or an access point)"]]),
+    ];
+    const label = (v) => (options.find((o) => o[0] === v) || ["", v])[1];
+    return `<section>
+        <label class="section-title" for="port-network">Network (VLAN)</label>
+        <div class="field speed-row">
+          <select id="port-network" class="port-select" data-speed-field="network">${options.map(([v, t]) => `<option value="${esc(v)}" ${v === chosen ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>
+          <button class="btn" data-action="port-network" ${busy("network") || chosen === current ? "disabled" : ""}>${icon("check")}${busy("network") ? "Setting…" : "Apply"}</button>
+        </div>
+        <div class="muted" style="font-size:12px;margin-top:6px">Now: ${esc(label(current))}. Changes this port on the switch right away and keeps it in the network setup. A device on this port gets an address from the chosen network (reconnect its cable if it doesn't).</div>
+      </section>`;
+  }
+
   _portDialog(device, d) {
     const port = (device.ports || []).find((p) => p.name === d.port);
     if (!port) return "";
@@ -1414,6 +1444,7 @@ class AerohiveBase extends HTMLElement {
               </section>`
             : ""
         }
+        ${this._portNetworkSection(device, port, d, busy)}
         ${this._portSpeedSection(device, port, d, busy)}
         <section>
           <dl class="kv">
@@ -1714,6 +1745,35 @@ class AerohiveBase extends HTMLElement {
           focus: '.dialog [data-action="close"]',
         };
         this._render();
+        break;
+      }
+      case "port-network": {
+        const port = device.ports.find((p) => p.name === dialog.port);
+        const network = dialog.network || null;
+        const nets = (this._setupState().state?.plan?.networks) || [];
+        const name = network === "trunk" ? "all networks (trunk)" : network ? (nets.find((n) => n.id === network) || {}).name || network : "the default network";
+        const busyKey = `network:${device.entry_id}:${port.name}`;
+        const send = async (force) => {
+          const result = await this._setupWs({ type: `${DOMAIN}/plan/port_network`, entry_id: device.entry_id, port: port.name, network, ...(force ? { force: true } : {}) }, busyKey);
+          if (!result) return;
+          this._setupTake(result);
+          if (this._dialog && this._dialog.type === "port") this._dialog.network = undefined;
+          this._toast(`Port ${port.name} is now on ${name}`);
+          this._render();
+        };
+        if (port.uplink && network !== "trunk") {
+          this._dialog = {
+            type: "confirm",
+            title: `Change the network of uplink port ${port.name}?`,
+            text: `Port ${port.name} leads to the router or another switch. Putting it on a single network can cut ${device.name} and everything behind it off; you may need the console to set it back.`,
+            confirm: "Change network",
+            danger: true,
+            back: { ...dialog },
+            onYes: () => send(true),
+            focus: '.dialog [data-action="close"]',
+          };
+          this._render();
+        } else send(false);
         break;
       }
       case "port-speed": {
@@ -3126,6 +3186,7 @@ const SetupMixin = {
     const devices = st.devices;
     const routers = devices.filter((d) => d.router_capable);
     const aps = devices.filter((d) => d.wireless && !(d.entry_id === plan.devices.router));
+    // UniFi switches carry every network on every port by default: no trunk ports to set.
     const switches = devices.filter((d) => d.kind === "exos" || d.kind === "switch");
     const apOn = (id) => plan.devices.aps == null || plan.devices.aps.includes(id);
     return `<div class="card panel-card"><div class="card-head"><h2 class="grow">Devices</h2></div>
@@ -3251,7 +3312,7 @@ const SetupMixin = {
     const net = d.index != null ? plan.networks[d.index] : null;
     const f = (d.form = d.form || {});
     const v = (key, fallback) => (f[key] !== undefined ? f[key] : net ? net[key] : fallback);
-    const switches = this._setupState().state.devices.filter((x) => x.kind === "exos" || x.kind === "switch");
+    const switches = this._setupState().state.devices.filter((x) => x.kind === "exos" || x.kind === "switch" || (x.kind === "unifi" && x.role === "switch"));
     const dhcp = v("dhcp", true);
     return `<div class="dialog wide-dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
       ${this._dlgHead(net ? net.name || net.id : "Add a network", net ? `VLAN ${net.vlan} · ID ${net.id}` : "A VLAN with its own addresses")}

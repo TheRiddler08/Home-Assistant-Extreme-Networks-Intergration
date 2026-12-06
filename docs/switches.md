@@ -83,6 +83,12 @@ port to manage it.
 Requirements: SSH enabled (`enable ssh2`) and an admin account; see
 [Supported devices](supported-devices.md#extremexos-switches).
 
+## A port's network (VLAN)
+
+Open a port in the Devices tab to put it on a network: see
+[Changing one port later](network-setup.md#changing-one-port-later). For SR switches these
+commands are assumed until confirmed on a real switch.
+
 ## Port speed
 
 Every switch port (and the Ethernet ports of HiveOS access points and branch routers) can be

@@ -1058,6 +1058,85 @@ def _no_trunk_warning(plan: dict[str, Any], entry_id: str) -> str:
     return "No trunk ports set: the VLANs are created but not carried to the router or access points"
 
 
+def port_vlan_commands(kind: str, port: str, network: str | None, plan: dict[str, Any], vlans_on_switch: dict[str, int | None]) -> list[str]:
+    """Commands that put one switch port on a network, after the setup.
+
+    ``kind``: "exos" or "switch" (SR); ``network``: a network id, "trunk" (every network,
+    tagged) or None (the switch's default, VLAN 1); ``vlans_on_switch``: VLAN name -> tag now.
+    The port leaves every other network of the setup; a network's VLAN is created first if the
+    switch doesn't have it yet.
+    """
+    nets = {n["id"]: n for n in plan["networks"]}
+    if network not in (None, "trunk") and network not in nets:
+        raise ValueError(f"unknown network {network}")
+    have = {tag: name for name, tag in vlans_on_switch.items() if tag is not None}
+    wanted = sorted({int(n["vlan"]) for n in nets.values()}) if network == "trunk" else [int(nets[network]["vlan"])] if network else []
+    leave = sorted({int(n["vlan"]) for n in nets.values()} - set(wanted) - {1})
+    names = {int(n["vlan"]): n for n in nets.values()}
+    if kind == "exos":
+        cmds: list[str] = []
+
+        def vlan(vid: int) -> str:
+            if vid in have:
+                return quote(have[vid], "VLAN")
+            q = quote(exos_vlan_name(names[vid]["id"]), "VLAN")
+            if f"create vlan {q}" not in cmds:
+                cmds.extend([f"create vlan {q}", f"configure vlan {q} tag {vid}"])
+            return q
+
+        cmds += [f"{OPTIONAL}configure vlan {vlan(v)} delete ports {port}" for v in leave if v in have]
+        if network == "trunk":
+            cmds += [f"{OPTIONAL}configure vlan {vlan(v)} delete ports {port}" for v in wanted if v in have]
+            cmds += [f"configure vlan {vlan(v)} add ports {port} tagged" for v in wanted]
+        elif network:
+            if 1 not in wanted:
+                cmds.append(f"{OPTIONAL}configure vlan Default delete ports {port}")
+            cmds.append(f"{OPTIONAL}configure vlan {vlan(wanted[0])} delete ports {port}")
+            cmds.append(f"configure vlan {vlan(wanted[0])} add ports {port} untagged")
+        else:
+            cmds.append(f"configure vlan Default add ports {port} untagged")
+        return cmds
+
+    # SR switches (FASTPATH): one mode-dependent sequence, so nothing here may be refused.
+    database = []
+    for vid in wanted:
+        if vid not in have and vid != 1:
+            database += [f"vlan {vid}", f"vlan name {vid} {quote(_clean_vlan_name(names[vid]['name']), 'VLAN name')}"]
+    lines = [f"interface {port}"]
+    if network == "trunk":
+        for vid in wanted:
+            lines += [f"vlan participation include {vid}", f"vlan tagging {vid}"]
+        lines += ["vlan participation include 1", "vlan pvid 1"]
+    elif network:
+        vid = wanted[0]
+        lines += [f"vlan participation include {vid}", f"no vlan tagging {vid}", f"vlan pvid {vid}"]
+        if vid != 1:
+            lines.append("vlan participation exclude 1")
+    else:
+        lines += ["vlan participation include 1", "vlan pvid 1"]
+    for vid in leave:
+        if vid in have:
+            lines += [f"no vlan tagging {vid}", f"vlan participation exclude {vid}"]
+    lines.append("exit")
+    return [*(["vlan database", *database, "exit"] if database else []), "configure", *lines, "exit"]
+
+
+def compress_ports(names: list[str]) -> str:
+    """['1','2','3','7'] -> '1-3,7'; ['1/0/1','1/0/2'] -> '1/0/1-1/0/2' (the setup's port fields)."""
+    groups: list[list[tuple[str, int]]] = []
+    for name in names:
+        prefix, _, last = name.rpartition("/")
+        if not last.isdigit():
+            groups.append([(name, -1)])
+            continue
+        n = int(last)
+        if groups and groups[-1][-1][1] == n - 1 and groups[-1][-1][0].rpartition("/")[0] == prefix:
+            groups[-1].append((name, n))
+        else:
+            groups.append([(name, n)])
+    return ",".join(g[0][0] if len(g) == 1 else f"{g[0][0]}-{g[-1][0]}" for g in groups)
+
+
 def _clean_vlan_name(name: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"[^A-Za-z0-9 ._-]", "", name or ""))[:32].strip() or "vlan"
 
