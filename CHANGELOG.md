@@ -3,6 +3,15 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [0.30.0] - 2026-12-13
+
+### Added
+- **A BR100 (Aerohive branch router) that hands out its own addresses is found and can be turned
+  off by the setup.** Its DHCP servers are read from its configuration; the review warns that
+  devices on the switches can get its 192.168.85.x addresses instead of the router's networks,
+  and **Setup → Devices → "turn off its DHCP server"** turns them off at the next Apply. It keeps
+  its own address and Wi-Fi.
+
 ## [0.29.0] - 2026-12-07
 
 ### Added

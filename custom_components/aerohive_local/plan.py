@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import ipaddress
 import logging
 import os
 import re
@@ -75,6 +76,17 @@ _ORDER = {ROLE_SWITCH: 0, ROLE_ROUTER: 1, ROLE_AP: 2}
 
 def generate_key(length: int = 12) -> str:
     return "".join(pysecrets.choice(KEY_ALPHABET) for _ in range(length))
+
+
+def _inside(host: str, networks: Any) -> bool:
+    """Is ``host`` in one of these 'address/prefix' networks?"""
+    for value in networks:
+        try:
+            if value and ipaddress.ip_address(host) in ipaddress.ip_interface(value).network:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def _coordinators(hass: HomeAssistant) -> list[AerohiveCoordinator]:
@@ -310,6 +322,8 @@ class PlanManager:
                     "router_capable": c.is_openwrt or c.is_opnsense,
                     "note": note,
                     "port_networks": self.port_networks(c) if self.role(c) == ROLE_SWITCH else {},
+                    "dhcp_servers": dict(data.config.dhcp_servers) if data is not None and data.config and data.cli == commands.DIALECT_HIVEOS else {},
+                    "dhcp_host_inside": _inside(c.client.host, data.config.dhcp_servers.values()) if data is not None and data.config else False,
                 }
             )
         # Added but not running (wrong key, unreachable, still retrying): listed with why, so it
@@ -379,10 +393,21 @@ class PlanManager:
             radios = radio_bands(coordinator)
             bound = {ssid: {r for r in radios if data.ssid_on_radio(ssid, r)} for ssid in data.ssids}
             objects = dict(data.config.ssid_security_objects) if data.config else {}
-            return role, netplan.hiveos_commands(
+            built = netplan.hiveos_commands(
                 plan, self.secret, radios=radios, bound=bound, security_objects=objects, managed=managed.get("ssids", []),
                 managed_users=managed.get("users", []), managed_groups=managed.get("user_groups", []), now=dt_util.utcnow(),
+                dhcp_off=dict(data.config.dhcp_servers) if data.config and entry_id in plan["devices"]["dhcp_off"] else None,
             )  # fmt: skip
+            servers = dict(data.config.dhcp_servers) if data.config else {}
+            if servers and entry_id not in plan["devices"]["dhcp_off"]:
+                where = ", ".join(f"{n} ({a})" if a else n for n, a in sorted(servers.items()))
+                built.warnings.append(
+                    f"It also hands out addresses itself (DHCP server on {where}): devices plugged into the switches can get "
+                    "those instead of the router's networks. Turn it off under Devices (\u201cturn off its DHCP server\u201d)"
+                    if plan["devices"].get("router")
+                    else f"It hands out addresses itself (DHCP server on {where})"
+                )
+            return role, built
         except (commands.InvalidArgument, ValueError) as err:
             result = netplan.DevicePlan()
             result.errors.append(str(err))

@@ -53,7 +53,7 @@ def empty_plan() -> dict[str, Any]:
         "networks": [],
         "wifi": [],
         "keys": [],
-        "devices": {"router": None, "router_trunks": ["br-lan"], "switch_trunks": {}, "aps": None, "ap_mode": {}},
+        "devices": {"router": None, "router_trunks": ["br-lan"], "switch_trunks": {}, "aps": None, "ap_mode": {}, "dhcp_off": []},
         "onboarding": copy.deepcopy(ONBOARDING_DEFAULTS),
         "reservations": [],  # fixed IPs: {"mac", "ip", "name"} (router_extras)
         "blocked": [],  # {"mac", "name", "until"}
@@ -88,6 +88,8 @@ def normalize(plan: dict[str, Any] | None) -> dict[str, Any]:
         result[key] = [dict(item) for item in plan.get(key) or [] if isinstance(item, dict)]
     devices = plan.get("devices") or {}
     result["devices"].update({k: v for k, v in devices.items() if k in result["devices"]})
+    off = result["devices"]["dhcp_off"]
+    result["devices"]["dhcp_off"] = sorted({str(x) for x in off if x}) if isinstance(off, list) else []
     result["power"] = power_mod.normalize(plan.get("power"))
     onboarding = plan.get("onboarding") or {}
     result["onboarding"].update({k: v for k, v in onboarding.items() if k in ONBOARDING_DEFAULTS})
@@ -720,6 +722,7 @@ def hiveos_commands(
     managed_users: list[str] | None = None,
     managed_groups: list[str] | None = None,
     now: datetime | None = None,
+    dhcp_off: dict[str, str | None] | None = None,
 ) -> DevicePlan:
     """CLI commands for an Aerohive AP.
 
@@ -853,6 +856,14 @@ def hiveos_commands(
     gone_groups = [g for g in managed_groups or [] if g not in groups_wanted]
     if gone_users or gone_groups:  # revoked or expired keys, networks no longer used
         out.groups.append(("remove old keys", [f"no user {u}" for u in gone_users] + [f"no user-group {g}" for g in gone_groups]))
+    if dhcp_off:  # a branch router (BR100) on the network: the router hands out the addresses
+        out.groups.append(("turn off its DHCP server", [f"no interface {name} dhcp-server enable" for name in sorted(dhcp_off)]))
+        where = ", ".join(f"{n} ({a})" if a else n for n, a in sorted(dhcp_off.items()))
+        out.warnings.append(
+            f"Its DHCP server is turned off ({where}): devices get their addresses from the router instead. "
+            "It keeps its own address; anything that got an address from it gets a new one from the router when it renews "
+            "(reconnect it to hurry that up)"
+        )
     out.commands = [cmd for _, group in out.groups for cmd in group]
     out.managed["ssids"] = kept
     out.managed["users"] = users_wanted
@@ -1188,6 +1199,6 @@ def template() -> dict[str, Any]:
             wifi("google", "Google-Auth-Home", "google", "ppsk", ["2.4 GHz"], hidden=True),
         ],
         "keys": [],
-        "devices": {"router": None, "router_trunks": ["br-lan"], "switch_trunks": {}, "aps": None, "ap_mode": {}},
+        "devices": {"router": None, "router_trunks": ["br-lan"], "switch_trunks": {}, "aps": None, "ap_mode": {}, "dhcp_off": []},
         "onboarding": {**copy.deepcopy(ONBOARDING_DEFAULTS), "enabled": False, "wifi": "homeob", "offer": ["home", "home5", "homeiso", "google"]},
     }

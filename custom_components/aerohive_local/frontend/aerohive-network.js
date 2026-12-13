@@ -3210,6 +3210,13 @@ const SetupMixin = {
           ${mode ? `<div class="field" style="margin-top:6px"><input type="text" class="mono" data-plan="ap_gateway" data-entry="${esc(d.entry_id)}" value="${esc(mode.gateway || "")}" placeholder="Main router's address, e.g. 10.77.0.254" spellcheck="false" aria-label="${esc(d.name)}: main router's address"></div>
           <div class="hint">For an OpenWrt router (e.g. your old one) used only for Wi-Fi: its DHCP server, firewall and internet port are turned off; it keeps ${esc(d.host)} and uses the main router as gateway. Connect it with a LAN port.</div>` : ""}</div>`;
       }).join("")}
+      ${devices.filter((d) => d.kind === "hiveos" && Object.keys(d.dhcp_servers || {}).length && (apOn(d.entry_id) || (plan.devices.dhcp_off || []).includes(d.entry_id))).map((d) => {
+        const on = (plan.devices.dhcp_off || []).includes(d.entry_id);
+        const where = Object.entries(d.dhcp_servers).map(([n, a]) => (a ? `${n} (${a})` : n)).join(", ");
+        return `<div class="form-row"><label class="toggle"><input type="checkbox" data-plan="dhcp_off" data-entry="${esc(d.entry_id)}" ${on ? "checked" : ""}><span class="track"></span><span>${esc(d.name)}: turn off its DHCP server</span></label>
+          <div class="hint">It hands out its own addresses on <span class="mono">${esc(where)}</span>, so devices on the switches can get those instead of ${plan.devices.router ? "the router's" : "your router's"} networks. Turned off at the next Apply; it keeps ${esc(d.host)} and its Wi-Fi. Anything that got an address from it (Home Assistant too, if it did) gets a new one from the router when it renews: open Home Assistant at its new address if it changes.</div>
+          ${d.dhcp_host_inside ? `<div class="hint" style="color:var(--ah-warn, #b26a00)">Home Assistant reaches it at ${esc(d.host)}, inside the range it hands out. Once Home Assistant and the other devices are on the router's network they can't reach that address any more, so ${esc(d.name)} shows as unavailable unless you give it an address on the router's network (or set one aside on the router for it).</div>` : ""}</div>`;
+      }).join("")}
       ${devices.filter((d) => d.note).map((d) => `<div class="hint">${esc(d.name)}: ${esc(d.note)}</div>`).join("")}
     </div>`;
   },
@@ -3263,6 +3270,11 @@ const SetupMixin = {
       if (target.checked) modes[target.dataset.entry] = modes[target.dataset.entry] || { gateway: "" };
       else delete modes[target.dataset.entry];
       plan.devices.ap_mode = modes;
+    } else if (kind === "dhcp_off") {
+      const off = new Set(plan.devices.dhcp_off || []);
+      if (target.checked) off.add(target.dataset.entry);
+      else off.delete(target.dataset.entry);
+      plan.devices.dhcp_off = [...off];
     } else if (kind === "ap_gateway") {
       plan.devices.ap_mode = { ...(plan.devices.ap_mode || {}), [target.dataset.entry]: { gateway: target.value.trim() } };
     } else if (kind === "ap") {

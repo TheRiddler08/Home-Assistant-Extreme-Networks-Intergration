@@ -2312,6 +2312,7 @@ class RunningConfigSummary:
     console: bool = False  # "line console" (SR switches): there's a serial console port
     ssids: set[str] = field(default_factory=set)  # SSIDs the configuration defines ("ssid <name> ...")
     port_speeds: dict[str, tuple[str, str]] = field(default_factory=dict)  # port -> (speed, duplex) when set
+    dhcp_servers: dict[str, str | None] = field(default_factory=dict)  # interface -> its address/prefix (HiveOS DHCP server on)
 
     def ssid_security(self, ssid: str) -> str | None:
         obj = self.ssid_security_objects.get(ssid, ssid)
@@ -2327,6 +2328,10 @@ _PSE_OFF_RE = re.compile(r"^\s*interface\s+(eth\S+)\s+pse\s+shutdown\b", re.IGNO
 _PORT_OFF_RE = re.compile(r"^\s*interface\s+(eth\S+)\s+shutdown\s*$", re.IGNORECASE)
 _UPTIME_COMMENT_RE = re.compile(r'^\s*!\s*System Up Time\s+"?([^"]+)"?', re.IGNORECASE)
 _BLOCK_IF_RE = re.compile(r"^\s*interface\s+(\d+/\d+/\d+)\s*$", re.IGNORECASE)
+_DHCP_ON_RE = re.compile(r"^\s*interface\s+(\S+)\s+dhcp-server\s+enable\s*$", re.IGNORECASE)
+_IF_IP_RE = re.compile(
+    r"^\s*interface\s+(\S+)\s+ip\s+(\d{1,3}(?:\.\d{1,3}){3})(?:\s*/\s*(\d{1,2})|\s+(\d{1,3}(?:\.\d{1,3}){3}))?\s*$", re.IGNORECASE
+)
 
 
 _SR_SPEED_RE = re.compile(r"^speed\s+(10|100|1000|10000)\s+(full|half)-duplex$")
@@ -2378,6 +2383,20 @@ def parse_running_config_summary(config: str) -> RunningConfigSummary:
             port, kind, value = m.group(1), m.group(2), m.group(3)
             speed, duplex = summary.port_speeds.get(port, ("auto", "auto"))
             summary.port_speeds[port] = (value, duplex) if kind == "speed" else (speed, value)
+    addresses: dict[str, str] = {}
+    for line in clean_output(config).split("\n"):
+        if m := _DHCP_ON_RE.match(line):
+            summary.dhcp_servers[m.group(1).lower()] = None
+        elif m := _IF_IP_RE.match(line):
+            prefix = m.group(3)
+            if prefix is None and m.group(4):
+                try:
+                    prefix = str(ipaddress.IPv4Network(f"0.0.0.0/{m.group(4)}").prefixlen)
+                except ValueError:
+                    prefix = None
+            addresses[m.group(1).lower()] = f"{m.group(2)}/{prefix}" if prefix else m.group(2)
+    for name in summary.dhcp_servers:
+        summary.dhcp_servers[name] = addresses.get(name)
     return summary
 
 

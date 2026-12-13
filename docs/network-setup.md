@@ -130,6 +130,15 @@ Setup tab says so.
   VLANs and Wi-Fi like any other access point. Turning the option off again doesn't turn the
   router functions back on: do that in LuCI (or reset the device).
 
+- **Turn off its DHCP server** (an Aerohive branch router such as the BR100, shown when its
+  configuration has a DHCP server on): a BR100 hands out its own addresses (192.168.85.x by
+  default), so devices on the switches can get those instead of your router's networks. With
+  this on, the next Apply sends `no interface <its interface> dhcp-server enable` for each DHCP
+  server its configuration has; it keeps its own address and its Wi-Fi. The review warns while a
+  BR100 still hands out addresses. If Home Assistant reaches the BR100 at an address in that
+  range, it can't once everything is on the router's network: give it an address there first.
+  The command wording is assumed (not yet confirmed on a BR100).
+
 ### Changing one port later
 
 You don't need the Setup tab to move a single port. In the **Devices** tab, open the switch and

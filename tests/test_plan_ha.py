@@ -543,3 +543,28 @@ async def test_aerohive_optional_create_and_settings_not_kept(hass: HomeAssistan
     sent = _client().commands
     assert "security-object home" in sent and any(c.startswith("security-object home security protocol-suite") for c in sent)
     assert "home: the access point didn't keep its password settings" in results[0]["error"]
+
+
+async def test_branch_router_dhcp_server_turned_off(hass: HomeAssistant, entry: MockConfigEntry) -> None:  # noqa: F811
+    from custom_components.aerohive_local.parsers import parse_running_config_summary
+
+    coordinator = entry.runtime_data
+    config = _client().responses["show running-config"] + "interface mgt0.1 ip 192.168.85.1 255.255.255.0\ninterface mgt0.1 dhcp-server enable\n"
+    coordinator.data.config = parse_running_config_summary(config)
+    manager = get_plan(hass)
+    device = next(d for d in manager.devices() if d["entry_id"] == entry.entry_id)
+    assert device["dhcp_servers"] == {"mgt0.1": "192.168.85.1/24"}
+    plan = _plan("router-elsewhere")
+    await manager.async_save_plan(plan, {"wifi:guest": "guest-pass-1"})
+    ap = next(d for d in manager.preview()["devices"] if d["entry_id"] == entry.entry_id)
+    assert any("hands out addresses itself" in w for w in ap["warnings"])
+    assert "no interface mgt0.1 dhcp-server enable" not in ap["commands"]
+    plan["devices"]["dhcp_off"] = [entry.entry_id]
+    await manager.async_save_plan(plan, {})
+    ap = next(d for d in manager.preview()["devices"] if d["entry_id"] == entry.entry_id)
+    assert "no interface mgt0.1 dhcp-server enable" in ap["commands"]
+    assert not any("hands out addresses itself" in w for w in ap["warnings"])
+    results = await manager.async_apply([entry.entry_id])
+    assert results[0]["ok"], results
+    assert "no interface mgt0.1 dhcp-server enable" in _client().commands
+    assert "turn off its DHCP server" in results[0]["done"]
