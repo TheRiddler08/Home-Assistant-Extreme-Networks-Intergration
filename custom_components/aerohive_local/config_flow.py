@@ -69,6 +69,13 @@ from .discovery import (
     scan_targets,
 )
 from .entity import radio_label
+from .guard import (
+    CONF_ALLOW_CHANGES,
+    CONF_MAX_CHANGES_PER_HOUR,
+    DEFAULT_ALLOW_CHANGES,
+    DEFAULT_MAX_CHANGES_PER_HOUR,
+    MAX_CHANGES_PER_HOUR_LIMIT,
+)
 from . import openwrt as ow
 from .parsers import (
     dialect_from_version,
@@ -938,6 +945,8 @@ class AerohiveOptionsFlow(OptionsFlow):
                         CONF_DETAILED_STATS: user_input.get(CONF_DETAILED_STATS, DEFAULT_DETAILED_STATS),
                         CONF_RAW_SENSORS: user_input.get(CONF_RAW_SENSORS, DEFAULT_RAW_SENSORS),
                         CONF_ENABLE_ALL: user_input.get(CONF_ENABLE_ALL, DEFAULT_ENABLE_ALL),
+                        CONF_ALLOW_CHANGES: user_input.get(CONF_ALLOW_CHANGES, DEFAULT_ALLOW_CHANGES),
+                        CONF_MAX_CHANGES_PER_HOUR: int(user_input.get(CONF_MAX_CHANGES_PER_HOUR, DEFAULT_MAX_CHANGES_PER_HOUR)),
                     }
                 )
 
@@ -977,6 +986,16 @@ class AerohiveOptionsFlow(OptionsFlow):
                     CONF_ENABLE_ALL,
                     default=self.config_entry.options.get(CONF_ENABLE_ALL, DEFAULT_ENABLE_ALL),
                 ): bool,
+                vol.Optional(
+                    CONF_ALLOW_CHANGES,
+                    default=self.config_entry.options.get(CONF_ALLOW_CHANGES, DEFAULT_ALLOW_CHANGES),
+                ): bool,
+                vol.Optional(
+                    CONF_MAX_CHANGES_PER_HOUR,
+                    default=self.config_entry.options.get(CONF_MAX_CHANGES_PER_HOUR, DEFAULT_MAX_CHANGES_PER_HOUR),
+                ): NumberSelector(
+                    NumberSelectorConfig(min=0, max=MAX_CHANGES_PER_HOUR_LIMIT, step=1, mode=NumberSelectorMode.BOX)
+                ),
             }
         )
         return self.async_show_form(step_id="settings", data_schema=schema, errors=errors)

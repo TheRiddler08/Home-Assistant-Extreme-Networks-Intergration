@@ -560,3 +560,47 @@ async def test_removing_the_integration_leaves_nothing(hass: HomeAssistant, entr
     await hass.async_block_till_done()
     assert hass.config_entries.async_entries(DOMAIN) == []
     assert not [d for d in registry.devices.values() if any(i[0] == DOMAIN for i in d.identifiers)]
+
+
+# --------------------------------------------------------------------------
+# Change limits (guard.py)
+# --------------------------------------------------------------------------
+
+
+async def test_read_only_device_refuses_changes(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    result = await _open_settings(hass, entry)
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {CONF_SCAN_INTERVAL: 60, "allow_changes": False, "max_changes_per_hour": 60}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options["allow_changes"] is False
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    client = _client()
+    client.commands.clear()
+    with pytest.raises(HomeAssistantError, match="turned off for this device"):
+        await coordinator.async_set_ssid_hidden("AP460C", True)
+    with pytest.raises(HomeAssistantError, match="turned off"):
+        await coordinator.async_reboot()
+    assert not [c for c in client.commands if not c.startswith("show")]
+    await entry.runtime_data.async_refresh()  # reading goes on
+    assert "show interface" in client.commands
+
+
+async def test_hourly_change_limit(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    result = await _open_settings(hass, entry)
+    await hass.config_entries.options.async_configure(result["flow_id"], {CONF_SCAN_INTERVAL: 60, "max_changes_per_hour": 2})
+    await hass.async_block_till_done()
+    coordinator = entry.runtime_data
+    await coordinator.async_set_ssid_hidden("AP460C", True)
+    await coordinator.async_set_ssid_hidden("AP460C", False)
+    assert coordinator.changes_in_last_hour() == 2
+    client = _client()
+    client.commands.clear()
+    with (
+        patch("custom_components.aerohive_local.coordinator.persistent_notification.async_create") as notify,
+        pytest.raises(HomeAssistantError, match="2 changes were made in the last hour"),
+    ):
+        await coordinator.async_set_ssid_hidden("AP460C", True)
+    assert not [c for c in client.commands if not c.startswith("show")]
+    assert "too many changes" in notify.call_args.kwargs["title"]

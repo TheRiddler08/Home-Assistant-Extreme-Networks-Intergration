@@ -502,6 +502,25 @@ class PlanManager:
     async def _apply_device(
         self, coordinator: AerohiveCoordinator, plan: dict[str, Any], *, wireless_only: bool = False
     ) -> dict[str, Any]:
+        """Apply the setup to one device: one change within the device's change limits (guard.py)."""
+        if coordinator.last_update_success and coordinator.data is not None:
+            try:
+                token = coordinator.begin_change("Wi-Fi keys" if wireless_only else "the network setup")
+            except HomeAssistantError as err:
+                name = (coordinator.data.hostname if coordinator.data else None) or coordinator.config_entry.title
+                return {
+                    "entry_id": coordinator.config_entry.entry_id, "name": name, "role": self.role(coordinator, plan),
+                    "ok": False, "error": str(err), "warnings": [],
+                }  # fmt: skip
+            try:
+                return await self._apply_device_now(coordinator, plan, wireless_only=wireless_only)
+            finally:
+                coordinator.end_change(token)
+        return await self._apply_device_now(coordinator, plan, wireless_only=wireless_only)  # reports "offline"
+
+    async def _apply_device_now(
+        self, coordinator: AerohiveCoordinator, plan: dict[str, Any], *, wireless_only: bool = False
+    ) -> dict[str, Any]:
         entry_id = coordinator.config_entry.entry_id
         name = (coordinator.data.hostname if coordinator.data else None) or coordinator.config_entry.title
         role, built = self._build(coordinator, plan, wireless_only=wireless_only)
@@ -729,7 +748,7 @@ class PlanManager:
         if address is None:
             await coordinator.async_run_router_lines([*portal.remove_lines(), portal.UHTTPD_RELOAD])
             return
-        check = await coordinator.async_run_router_lines([portal.UHTTPD_CHECK])
+        check = await coordinator.async_run_router_lines([portal.UHTTPD_CHECK], read=True)
         if "HN_UHTTPD_OK" not in check:
             raise HomeAssistantError("the router's web server (uhttpd) isn't installed: opkg install uhttpd")
         onboarding = plan["onboarding"]
@@ -755,7 +774,7 @@ class PlanManager:
             await self._async_hosted_tidy()
             return
         try:
-            out = await router.async_run_router_lines([portal.LIST_REQUESTS])
+            out = await router.async_run_router_lines([portal.LIST_REQUESTS], read=True)
         except HomeAssistantError as err:
             self.portal_error = str(err)
             return
@@ -1215,6 +1234,12 @@ class PlanManager:
     async def _async_extras(self, plan: dict[str, Any], action: str, detail: str, user: str | None) -> list[str]:
         """Apply fixed IPs, blocks and port forwards to the router, then keep the plan (call with the lock held)."""
         router = self._extras_router(plan)
+        with router.change("fixed addresses, blocks and port forwards"):
+            return await self._async_extras_now(router, plan, action, detail, user)
+
+    async def _async_extras_now(
+        self, router: AerohiveCoordinator, plan: dict[str, Any], action: str, detail: str, user: str | None
+    ) -> list[str]:
         now = dt_util.utcnow()
         if router.is_opnsense:
             try:
@@ -1223,7 +1248,7 @@ class PlanManager:
                 raise HomeAssistantError(f"{router.client.host}: {err}") from err
             await router.async_request_refresh()
         else:
-            staged = await router.async_run_router_lines([netplan.openwrt_staged(("dhcp", "firewall"))])
+            staged = await router.async_run_router_lines([netplan.openwrt_staged(("dhcp", "firewall"))], read=True)
             if staged.strip():
                 raise HomeAssistantError(
                     f"{router.client.host} has DHCP or firewall changes that aren't saved yet (LuCI). Save & Apply or revert them first."
@@ -1404,6 +1429,12 @@ class PlanManager:
         label = "every network (trunk)" if network == "trunk" else next(
             (n["name"] for n in self.plan["networks"] if n["id"] == network), "the switch's default network (VLAN 1)"
         )
+        with coordinator.change(f"changing port {port}'s network"):
+            return await self._async_set_port_network_now(coordinator, data, name, port, network, label, user)
+
+    async def _async_set_port_network_now(
+        self, coordinator: AerohiveCoordinator, data: Any, name: str, port: str, network: str | None, label: str, user: str | None
+    ) -> list[str]:
         async with self._lock:
             if coordinator.is_unifi:
                 if self.applied is None:

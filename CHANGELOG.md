@@ -3,6 +3,15 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [Unreleased]
+
+### Added
+- **Change limits for each device.** Two new options in a device's Configure dialog (admin
+  only): **Allow changes from Home Assistant** makes the device read only when turned off, and
+  **Most changes per hour** (60 by default, 0 for no limit) refuses further changes once that
+  many were made within an hour, with a notification. They apply to every change: entities,
+  actions, the Network panel's Apply and the integration's own timers.
+
 ## [0.30.0] - 2026-12-13
 
 ### Added

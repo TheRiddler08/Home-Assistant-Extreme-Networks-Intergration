@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
+import functools
 import ipaddress
 import logging
 import re
@@ -13,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import SOURCE_INTEGRATION_DISCOVERY, ConfigEntry
 from homeassistant.const import CONF_HOST
 from homeassistant.core import HomeAssistant, callback
@@ -24,6 +28,7 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from . import backup as backup_mod
+from . import guard as guard_mod
 from . import commands
 from .client import (
     AerohiveAuthError,
@@ -117,6 +122,23 @@ from .parsers import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+
+# Devices whose change is under way in this task: an inner step of a change counts once.
+_CHANGING: contextvars.ContextVar[frozenset[str]] = contextvars.ContextVar(f"{DOMAIN}_changing", default=frozenset())
+
+
+def changes_device(what: str) -> Any:
+    """Decorate a coordinator method that changes the device: it obeys the device's change limits."""
+
+    def wrap(func: Any) -> Any:
+        @functools.wraps(func)
+        async def inner(self: AerohiveCoordinator, *args: Any, **kwargs: Any) -> Any:
+            with self.change(what):
+                return await func(self, *args, **kwargs)
+
+        return inner
+
+    return wrap
 
 type AerohiveConfigEntry = ConfigEntry[AerohiveCoordinator]
 
@@ -511,6 +533,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         self._poe_single: str | bool | None = None
         self._config_read_at: float | None = None
         self._announced: set[str] = set()
+        self._guard = guard_mod.ChangeGuard()
         # Backups / change detection
         self.backup_folder = Path(hass.config.path(BACKUP_ROOT, _backup_slug(entry)))
         self._backup = BackupState(folder=str(self.backup_folder))
@@ -1384,6 +1407,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         await self._apply(ow.apply_lines(cmds), secret=password or None, overrides=state)
         return True
 
+    @changes_device("changing Wi-Fi")
     async def _ow_create_ssid(self, ssid: str, password: str | None, radios: list[str] | None, hidden: bool) -> None:
         if ssid in self.data.ssids:
             raise HomeAssistantError(f"SSID {ssid} already exists")
@@ -1396,6 +1420,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         await self._apply(ow.apply_lines(cmds), secret=password or None)
         await self.async_request_refresh()
 
+    @changes_device("changing Wi-Fi")
     async def _ow_delete_ssid(self, ssid: str) -> None:
         sections = self._ow_sections(ssid)
         if not sections:
@@ -1413,6 +1438,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         kind = "OPNsense" if self.is_opnsense else "UniFi" if self.is_unifi else "OpenWrt"
         return HomeAssistantError(f"{what} isn't supported on {kind} devices")
 
+    @changes_device("the network setup")
     async def async_apply_openwrt_plan(
         self, lines: list[str], secrets: list[str], configs: tuple[str, ...] = netplan_mod.OPENWRT_CONFIGS, *, after: list[str] | None = None
     ) -> None:
@@ -1484,6 +1510,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             await run(line, timeout=60)
         await self.async_request_refresh()
 
+    @changes_device("the network setup")
     async def async_apply_opnsense_plan(self, plan: dict[str, Any], *, portal_target: tuple[str, str] | None = None) -> list[str]:
         """Apply the network setup to an OPNsense router; returns what was done.
 
@@ -1512,11 +1539,15 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             _LOGGER.warning("%s: %s", host, warning)
         return result.done + [f"note: {w}" for w in result.warnings]
 
-    async def async_run_router_lines(self, lines: list[str], secrets: list[str] | None = None) -> str:
+    async def async_run_router_lines(self, lines: list[str], secrets: list[str] | None = None, *, read: bool = False) -> str:
         """Run shell lines on an OpenWrt device (joined into a few SSH lines); raise if one fails.
 
-        Returns the combined output (used to read the onboarding portal's requests).
+        Returns the combined output (used to read the onboarding portal's requests). Lines that
+        only read pass read=True; anything else is a change and obeys the device's change limits.
         """
+        if not read:
+            with self.change("a change"):
+                return await self.async_run_router_lines(lines, secrets, read=True)
         hide = [s for s in secrets or [] if s]
 
         def scrub(text: str) -> str:
@@ -1537,6 +1568,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             outputs.append(out)
         return "\n".join(outputs)
 
+    @changes_device("the network setup")
     async def async_apply_cli_plan(self, cmds: list[str], secrets: list[str], *, refresh: bool = True) -> None:
         """Apply network-plan CLI commands (HiveOS, ExtremeXOS, SR switches); saved like any other change."""
         if not cmds:
@@ -1764,6 +1796,55 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
     def _device_name(self) -> str:
         return (self.data.hostname if self.data else None) or self.config_entry.title
 
+    # ------------------------------------------------------------------ change limits
+
+    @property
+    def change_limits(self) -> guard_mod.ChangeLimits:
+        return guard_mod.limits_from_options(self.config_entry.options)
+
+    def changes_in_last_hour(self) -> int:
+        return self._guard.recent(time.monotonic())
+
+    def begin_change(self, what: str) -> contextvars.Token[frozenset[str]] | None:
+        """Check the device's change limits and count the change; raise if it isn't allowed.
+
+        Returns a token for end_change(), or None inside a change that is already under way.
+        """
+        entry_id = self.config_entry.entry_id
+        active = _CHANGING.get()
+        if entry_id in active:
+            return None
+        try:
+            self._guard.check(self.change_limits, time.monotonic())
+        except guard_mod.ChangeRefused as err:
+            name = self._device_name()
+            _LOGGER.warning("%s: %s refused: %s", name, what, err)
+            if not err.locked:
+                persistent_notification.async_create(
+                    self.hass,
+                    f"Home Assistant tried to make more changes to **{name}** than its limit allows, so "
+                    f"{what} and further changes are refused for now: {err}.\n\nIf you didn't expect this "
+                    "many changes, check your automations and scripts for this device.",
+                    title=f"{name}: too many changes",
+                    notification_id=f"{DOMAIN}_change_limit_{entry_id}",
+                )
+            raise HomeAssistantError(f"{name}: {what} refused: {err}") from err
+        return _CHANGING.set(active | {entry_id})
+
+    @staticmethod
+    def end_change(token: contextvars.Token[frozenset[str]] | None) -> None:
+        if token is not None:
+            _CHANGING.reset(token)
+
+    @contextlib.contextmanager
+    def change(self, what: str) -> Any:
+        """A change to the device, within its change limits (see guard.py)."""
+        token = self.begin_change(what)
+        try:
+            yield
+        finally:
+            self.end_change(token)
+
     def _raise_change_issue(self, latest: backup_mod.BackupFile, summary: dict[str, Any], *, log: bool = True) -> None:
         if log:
             _LOGGER.warning(
@@ -1873,6 +1954,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         backups = await self.hass.async_add_executor_job(backup_mod.list_backups, self.backup_folder)
         return [{"file": b.name, "created": b.created.isoformat(), "size": b.size} for b in backups]
 
+    @changes_device("restoring a backup")
     async def async_restore_config(self, file: str | None = None, save: bool = False) -> dict[str, Any]:
         """Send the lines of a backup back to the device (latest backup if no file is given).
 
@@ -1991,6 +2073,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
     # Control
     # ------------------------------------------------------------------ #
 
+    @changes_device("a change")
     async def _apply(
         self,
         cmds: list[str],
@@ -2125,6 +2208,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         except commands.InvalidArgument as err:
             raise HomeAssistantError(str(err)) from err
 
+    @changes_device("changing Wi-Fi")
     async def async_set_ssid_on_radio(self, radio: str, ssid: str, enable: bool) -> None:
         if self.is_unifi:
             raise HomeAssistantError("A UniFi Wi-Fi network is on or off on all access points at once; use the network's own switch")
@@ -2136,6 +2220,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         cmd = self._validated(commands.ssid_bind, radio, ssid, enable)
         await self._apply([cmd], overrides={("ssid", ssid, radio): enable})
 
+    @changes_device("changing Wi-Fi")
     async def async_set_max_client(self, ssid: str, value: int) -> None:
         if self.is_unifi:
             raise HomeAssistantError("Set the client limit of a UniFi Wi-Fi network in the UniFi controller")
@@ -2157,6 +2242,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         mapping = parse_ssid_security_objects(config)
         return mapping.get(ssid, ssid)
 
+    @changes_device("changing a Wi-Fi password")
     async def async_set_ssid_password(
         self, ssid: str, password: str, security_object: str | None = None
     ) -> None:
@@ -2176,6 +2262,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
     def ssid_names(self) -> list[str]:
         return sorted(self.data.ssids) if self.data else []
 
+    @changes_device("changing Wi-Fi")
     async def async_set_ssid_all_radios(self, ssid: str, enable: bool) -> None:
         if self.is_unifi:
             await self._unifi_wlan(ssid, {"enabled": enable}, f"turning {ssid} {'on' if enable else 'off'}")
@@ -2194,6 +2281,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         if cmds:
             await self._apply(cmds)
 
+    @changes_device("changing Wi-Fi")
     async def async_set_ssid_hidden(self, ssid: str, hidden: bool) -> None:
         if self.is_unifi:
             await self._unifi_wlan(ssid, {"hide_ssid": hidden}, f"{'hiding' if hidden else 'showing'} {ssid}")
@@ -2204,6 +2292,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             return
         await self._apply([self._validated(commands.ssid_hide, ssid, hidden)], overrides={("hidden", ssid): hidden})
 
+    @changes_device("adding a Wi-Fi network")
     async def async_create_ssid(
         self, ssid: str, password: str | None, radios: list[str] | None, hidden: bool = False
     ) -> None:
@@ -2229,6 +2318,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         await self._apply(cmds, secret=password or None)
         await self.async_request_refresh()  # the new network shows without waiting for the save
 
+    @changes_device("changing Wi-Fi")
     async def async_update_ssid(
         self,
         ssid: str,
@@ -2285,6 +2375,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         await self._apply(cmds, secret=password or None, overrides=state)
         return True
 
+    @changes_device("removing a Wi-Fi network")
     async def async_delete_ssid(self, ssid: str) -> None:
         if self.is_unifi:
             raise HomeAssistantError("Change or remove UniFi Wi-Fi networks in the UniFi controller (password, on/off and hidden work here)")
@@ -2306,6 +2397,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             raise
         await self.async_request_refresh()  # the network disappears without waiting for the save
 
+    @changes_device("a change")
     async def _unifi_call(self, what: str, coro: Any) -> None:
         try:
             await coro
@@ -2341,6 +2433,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             raise HomeAssistantError(f"Port {port} isn't assigned to an interface on {self.client.host}; assign it in OPNsense first")
         return info
 
+    @changes_device("a change")
     async def _opn_set_interface(self, identifier: str, fields: dict[str, str], what: str) -> None:
         client: opn.OPNsenseClient = self.client  # type: ignore[assignment]
         try:
@@ -2352,6 +2445,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         except AerohiveError as err:
             raise HomeAssistantError(f"{client.host}: {what} failed: {err}") from err
 
+    @changes_device("changing a port")
     async def async_set_port_enabled(self, port: str, enable: bool, force: bool = False) -> None:
         if self.is_unifi:
             if not enable and not force and port in self.data.uplink_ports():
@@ -2422,6 +2516,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             return ["auto", "10", "100"]
         return ["auto", "10", "100", "1000"]
 
+    @changes_device("changing a port")
     async def async_set_port_speed(self, port: str, speed: str, duplex: str | None = None, force: bool = False) -> None:
         if self.is_openwrt or self.is_unifi:
             raise self._not_on_openwrt("Setting port speeds")
@@ -2454,6 +2549,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         self.async_update_listeners()
         await self.async_request_refresh()
 
+    @changes_device("changing PoE")
     async def async_set_poe(self, port: str, enable: bool) -> None:
         if self.is_unifi:
             await self._unifi_port(port, {"poe_mode": "auto" if enable else "off"}, f"PoE on port {port}", (("poe", port), enable))
@@ -2468,6 +2564,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         else:
             await self._apply([self._validated(commands.port_poe, port, enable)], overrides=state)
 
+    @changes_device("power-cycling a port")
     async def async_power_cycle_poe(self, port: str, off_seconds: float = 5) -> None:
         """Turn PoE off and on again (runtime only, nothing is saved)."""
         if self.is_unifi:
@@ -2524,6 +2621,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             raise HomeAssistantError(f"Error communicating with {self.client.host}: {err}") from err
         await self.async_request_refresh()
 
+    @changes_device("disconnecting a client")
     async def async_disconnect_client(self, mac: str) -> None:
         if self.is_unifi:
             client: uf.UniFiClient = self.client  # type: ignore[assignment]
@@ -2560,6 +2658,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
     def can_shut_down(self) -> bool:
         return self.is_openwrt or self.is_opnsense
 
+    @changes_device("turning it off")
     async def async_power_off(self) -> None:
         """Power the device off safely (it stays off until it's powered on again).
 
@@ -2578,6 +2677,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         except AerohiveError as err:
             raise HomeAssistantError(f"Error communicating with {host}: {err}") from err
 
+    @changes_device("restarting it")
     async def async_reboot(self, save_changes: bool | None = None) -> None:
         """Reboot the device.
 
@@ -2618,6 +2718,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         except AerohiveConnectionError as err:
             raise HomeAssistantError(f"Error communicating with {self.client.host}: {err}") from err
 
+    @changes_device("changing a port")
     async def async_set_port_description(self, port: str, description: str) -> None:
         """Name a switch port (ExtremeXOS display string)."""
         if not self.is_exos:

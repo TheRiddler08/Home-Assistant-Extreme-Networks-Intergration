@@ -568,3 +568,15 @@ async def test_branch_router_dhcp_server_turned_off(hass: HomeAssistant, entry: 
     assert results[0]["ok"], results
     assert "no interface mgt0.1 dhcp-server enable" in _client().commands
     assert "turn off its DHCP server" in results[0]["done"]
+
+
+async def test_read_only_device_is_skipped_by_apply(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "allow_changes": False})
+    await hass.async_block_till_done()
+    manager = get_plan(hass)
+    assert await manager.async_save_plan(_plan(None), {"wifi:guest": "guest-pass-1"}) == []
+    _client().commands.clear()
+    results = await manager.async_apply()
+    assert not results[0]["ok"]
+    assert "turned off for this device" in results[0]["error"]
+    assert not [c for c in _client().commands if not c.startswith("show")]

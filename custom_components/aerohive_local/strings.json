@@ -165,13 +165,17 @@
           "tracked_clients": "Clients to track",
           "detailed_stats": "Read detailed statistics",
           "raw_sensors": "Create sensors for every raw field",
-          "enable_all_entities": "Enable all entities"
+          "enable_all_entities": "Enable all entities",
+          "allow_changes": "Allow changes from Home Assistant",
+          "max_changes_per_hour": "Most changes per hour"
         },
         "data_description": {
           "tracked_clients": "Create a device tracker and detail sensors (signal, SNR, rates, SSID) only for these client MAC addresses (pick from connected clients or type a MAC).",
           "detailed_stats": "Throughput and counters for Ethernet ports and SSID sub-interfaces, plus CPU and memory. Adds a few CLI commands per poll; turn off for a slow BR100.",
           "raw_sensors": "One sensor (disabled by default) for every other field the CLI reports, so you can enable anything you need.",
-          "enable_all_entities": "Turn on every entity, including the diagnostic ones that are disabled by default (counters, raw fields, port switches)."
+          "enable_all_entities": "Turn on every entity, including the diagnostic ones that are disabled by default (counters, raw fields, port switches).",
+          "allow_changes": "Turn off to make this device read only: every change from Home Assistant is refused (dashboard, automations, scripts, the Network panel and the integration's own timers, including UPS shutdown). Sensors and backups keep working.",
+          "max_changes_per_hour": "Refuse further changes once this many were made within an hour, and show a notification. A change is one action, or this device's part of an Apply. 0 means no limit. The count starts again when Home Assistant restarts."
         }
       },
       "wifi": {

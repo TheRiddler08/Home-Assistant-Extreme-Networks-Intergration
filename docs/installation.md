@@ -69,6 +69,18 @@ Add one config entry per device. The unique ID is the `mgt0` MAC address.
 - **Enable all entities** (default off): switches on every entity this integration created
   disabled by default (diagnostics, counters, raw fields, port switches). Entities you
   disabled yourself stay disabled.
+- **Allow changes from Home Assistant** (default on): turn off to make the device read only.
+  Every change is then refused, wherever it comes from: the dashboard, an automation, a
+  script, an action call, the Network panel's Apply, or the integration's own timers (key
+  rotation, ending a client pause, the UPS shutdown). Sensors, tracking and backups keep
+  working.
+- **Most changes per hour** (default 60, 0 = no limit): once this many changes were made to
+  the device within an hour, further ones are refused until the oldest is an hour old, and a
+  notification says so. A change is one action (a switch, a button, an action call), or the
+  device's part of an Apply. The count starts again when Home Assistant restarts.
+
+Only an administrator can open these options, so a user, a dashboard or an automation can't
+turn the limits off.
 
 ## After setup
 

@@ -15,6 +15,10 @@ then **Report a vulnerability**. Please don't open a public issue for security p
   by default.
 - Only single-line `show` commands are accepted by the debug action. Every value sent to the
   CLI is validated, so it can't inject extra commands.
+- Each device has **change limits** in its options (only an administrator can change them):
+  it can be made read only, and the number of changes per hour is limited (60 by default), so
+  a runaway automation or script can't keep reconfiguring it. See
+  [Installation → Options](docs/installation.md#setup).
 - SSH host keys are not verified (`known_hosts=None`), which is common for LAN appliances.
   Only use the integration on networks you trust.
 - The devices only support legacy SSH algorithms (SHA-1 key exchange and MACs, CBC
