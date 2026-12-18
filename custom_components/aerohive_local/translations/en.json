@@ -431,6 +431,9 @@
       },
       "unsaved_config": {
         "name": "Unsaved configuration changes"
+      },
+      "remote_management": {
+        "name": "Cloud or controller management"
       }
     }
   },
@@ -844,6 +847,10 @@
     "boot_config_problem": {
       "title": "{device}: did not boot as configured",
       "description": "{device} reports: {problems}.\n\nThis usually follows a power loss or a corrupted configuration file. Check `show switch` on the device. To boot the saved configuration again, run `use configuration primary` and then `reboot` on the switch, or restore the latest backup with the **Restore configuration** action."
+    },
+    "wing_remote_management": {
+      "title": "{device} is set up to be managed from outside your network",
+      "description": "{device}'s configuration points it at a controller or a cloud service:\n```\n{lines}\n```\nHome Assistant only reads WiNG access points for now, so it doesn't remove these settings. Remove them on the access point yourself, then save its configuration.\n\nThe surest way to keep it from reaching the internet is the router: put the access point's management address on a network with **Internet** turned off in the network setup.\n\nThis notice goes away once the configuration no longer has these settings."
     }
   }
 }

@@ -77,7 +77,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "2",
@@ -125,6 +126,13 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
+     },
+     "device": {
+      "name": "AH-7c0680",
+      "kind": "ap",
+      "entry_id": "01M7QTY2P4EFA94YVNWXCW3NBQ",
+      "model": "AP460C",
+      "how": "lldp"
      }
     },
     {
@@ -167,7 +175,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "4",
@@ -209,7 +218,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "5",
@@ -246,7 +256,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "6",
@@ -283,7 +294,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "7",
@@ -325,7 +337,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "8",
@@ -362,7 +375,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "9",
@@ -404,7 +418,8 @@
      "speed_setting": {
       "speed": "100",
       "duplex": "full"
-     }
+     },
+     "device": null
     },
     {
      "name": "10",
@@ -441,7 +456,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "11",
@@ -478,7 +494,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "12",
@@ -520,7 +537,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "13",
@@ -557,7 +575,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "14",
@@ -594,7 +613,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "15",
@@ -636,7 +656,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "16",
@@ -678,7 +699,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "17",
@@ -715,7 +737,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "18",
@@ -752,7 +775,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "19",
@@ -789,7 +813,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "20",
@@ -826,7 +851,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "21",
@@ -874,6 +900,13 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
+     },
+     "device": {
+      "name": "ap-upstairs",
+      "kind": "ap",
+      "entry_id": "AP2",
+      "model": null,
+      "how": "lldp"
      }
     },
     {
@@ -924,7 +957,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "23",
@@ -961,7 +995,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "24",
@@ -998,7 +1033,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "25",
@@ -1035,7 +1071,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "26",
@@ -1072,7 +1109,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "27",
@@ -1109,7 +1147,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "28",
@@ -1146,7 +1185,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "29",
@@ -1183,7 +1223,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "30",
@@ -1225,7 +1266,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "31",
@@ -1267,7 +1309,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "32",
@@ -1304,7 +1347,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "33",
@@ -1341,7 +1385,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "34",
@@ -1378,7 +1423,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "35",
@@ -1415,7 +1461,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "36",
@@ -1452,7 +1499,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "37",
@@ -1494,7 +1542,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "38",
@@ -1531,7 +1580,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "39",
@@ -1568,7 +1618,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "40",
@@ -1605,7 +1656,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "41",
@@ -1642,7 +1694,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "42",
@@ -1679,7 +1732,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "43",
@@ -1716,7 +1770,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "44",
@@ -1758,7 +1813,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "45",
@@ -1795,7 +1851,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "46",
@@ -1837,7 +1894,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "47",
@@ -1879,7 +1937,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "48",
@@ -1916,7 +1975,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "49",
@@ -2000,6 +2060,13 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
+     },
+     "device": {
+      "name": "core-switch",
+      "kind": "switch",
+      "entry_id": null,
+      "model": null,
+      "how": "lldp"
      }
     },
     {
@@ -2029,7 +2096,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "51",
@@ -2060,7 +2128,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     },
     {
      "name": "52",
@@ -2091,7 +2160,8 @@
      "speed_setting": {
       "speed": "auto",
       "duplex": "auto"
-     }
+     },
+     "device": null
     }
    ],
    "radios": [],

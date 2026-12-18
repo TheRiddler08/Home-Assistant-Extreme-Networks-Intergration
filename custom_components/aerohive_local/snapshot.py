@@ -43,6 +43,8 @@ def _speed_mbps(value: str | None) -> int | None:
 def device_kind(data: AerohiveData) -> str:
     if data.cli in ("openwrt", "opnsense"):
         return "router"
+    if data.cli == commands.DIALECT_WING:
+        return "ap"
     if data.cli == "unifi":
         return {"usw": "switch", "uap": "ap"}.get(data.version.raw.get("unifi_type", ""), "router")
     if data.is_switch:
@@ -57,8 +59,72 @@ def device_kind(data: AerohiveData) -> str:
     return "unknown"
 
 
-def _ports(coordinator: AerohiveCoordinator, data: AerohiveData) -> list[dict[str, Any]]:
+def known_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
+    """The devices added to Home Assistant, by what a switch port can see of them (MAC, IP, name)."""
+    from homeassistant.const import CONF_HOST
+
+    from .coordinator import AerohiveCoordinator
+
+    found = []
+    for entry in hass.config_entries.async_entries(DOMAIN):
+        coordinator = getattr(entry, "runtime_data", None)
+        if not isinstance(coordinator, AerohiveCoordinator):
+            continue
+        data = coordinator.data
+        macs = {m for m in (entry.unique_id, data.mac if data else None) if m}
+        names = {n.lower() for n in (entry.title, data.hostname if data else None) if n}
+        found.append({
+            "entry_id": entry.entry_id, "name": entry.title, "kind": device_kind(data) if data else "unknown",
+            "model": data.version.platform if data else None,
+            "macs": {m.lower() for m in macs}, "hosts": {h for h in (entry.data.get(CONF_HOST),) if h}, "names": names,
+        })  # fmt: skip
+    return found
+
+
+def _lldp_kind(lldp: Any) -> str | None:
+    if lldp.is_access_point:
+        return "ap"
+    caps = f"{lldp.capabilities or ''}".lower()
+    if "router" in caps and "bridge" not in caps:
+        return "router"
+    return "switch" if lldp.is_network_device else None
+
+
+def port_device(name: str, lldp: Any, port_macs: list[str], ips: dict[str, str], uplink: bool,
+                known: list[dict[str, Any]], self_entry: str) -> dict[str, Any] | None:  # fmt: skip
+    """Which device is plugged into this port: an AP, a switch or a router.
+
+    LLDP says it directly (the device's name, address and kind). Without LLDP, a device added to
+    Home Assistant is recognised when its MAC address, or the IP address the switch learned for
+    a MAC on this port, is the only known one there. An uplink sees every device behind it, so
+    there only LLDP counts.
+    """
+    others = [k for k in known if k["entry_id"] != self_entry]
+    if lldp is not None:
+        mac = (lldp.chassis_id or "").lower().replace("-", ":")
+        match = next(
+            (k for k in others if (lldp.management_address and lldp.management_address in k["hosts"]) or mac in k["macs"]
+             or (lldp.system_name and lldp.system_name.lower() in k["names"])),
+            None,
+        )  # fmt: skip
+        kind = (match["kind"] if match and match["kind"] != "unknown" else None) or _lldp_kind(lldp)
+        if match or kind:
+            return {"name": match["name"] if match else lldp.system_name, "kind": kind or "unknown", "entry_id": match["entry_id"] if match else None,
+                    "model": match["model"] if match else None, "how": "lldp"}  # fmt: skip
+    if uplink or not port_macs:
+        return None
+    seen = {m.lower() for m in port_macs}
+    seen_ips = {ips[m] for m in port_macs if ips.get(m)}
+    matches = [k for k in others if k["macs"] & seen or k["hosts"] & seen_ips]
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    return {"name": match["name"], "kind": match["kind"], "entry_id": match["entry_id"], "model": match["model"], "how": "mac"}
+
+
+def _ports(coordinator: AerohiveCoordinator, data: AerohiveData, known: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     uplinks = data.uplink_ports()
+    ips = {mac.lower(): info.get("ip") for mac, info in (data.neighbors or {}).items() if info.get("ip")}
     clients: dict[str, list[dict[str, Any]]] = {}
     for entry in data.fdb:
         if entry.port:
@@ -108,6 +174,9 @@ def _ports(coordinator: AerohiveCoordinator, data: AerohiveData) -> list[dict[st
                     "ap": lldp.is_access_point,
                     "network": lldp.is_network_device,
                 },
+                "device": port_device(
+                    name, lldp, [c["mac"] for c in clients.get(name, [])], ips, name in uplinks, known or [], coordinator.config_entry.entry_id
+                ),
                 "clients": clients.get(name, []),
                 "speed_setting": None if (setting := coordinator.port_speed_setting(name)) is None else {"speed": setting[0], "duplex": setting[1]},
                 "speed_options": coordinator.port_speed_options(name),
@@ -221,7 +290,7 @@ def device_snapshot(hass: HomeAssistant, coordinator: AerohiveCoordinator) -> di
         "poe": None
         if poe is None
         else {"budget_w": _round(poe.budget_w), "used_w": _round(poe.used_w), "remaining_w": _round(poe.remaining_w)},
-        "ports": _ports(coordinator, data) if data.has_switch_ports or device_kind(data) == "switch" else [],
+        "ports": _ports(coordinator, data, known_devices(hass)) if data.has_switch_ports or device_kind(data) == "switch" else [],
         "radios": _radios(data) if data.is_wireless else [],
         "ssids": [
             {

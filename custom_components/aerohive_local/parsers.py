@@ -1614,6 +1614,9 @@ def is_aerohive_hostname(hostname: str | None) -> bool:
 # --------------------------------------------------------------------------
 
 
+_WING_HOSTNAME_RE = re.compile(r"^ap\d{3,4}[a-z]{0,2}-[0-9a-f]{6}$", re.IGNORECASE)
+
+
 @dataclass
 class LldpNeighbor:
     local_port: str
@@ -1630,7 +1633,12 @@ class LldpNeighbor:
     @property
     def is_access_point(self) -> bool:
         caps = f"{self.capabilities or ''} {self.capabilities_enabled or ''}".lower()
-        return "wlan" in caps or is_aerohive_hostname(self.system_name)
+        return "wlan" in caps or is_aerohive_hostname(self.system_name) or self.is_wing_ap
+
+    @property
+    def is_wing_ap(self) -> bool:
+        """A WiNG access point (AP410i/e and others): default name "ap410-1A2B3C", or WiNG in its description."""
+        return bool(_WING_HOSTNAME_RE.match(self.system_name or "") or re.search(r"\bWiNG\b", self.system_description or ""))
 
     @property
     def is_network_device(self) -> bool:
@@ -2570,3 +2578,26 @@ def parse_wing_wlans(text: str) -> list[WingWlan]:
             )
         )  # fmt: skip
     return wlans
+
+
+# Settings in a WiNG configuration that hand the AP to something outside your network: a controller
+# it adopts to, Extreme's cloud management, NSight analytics, zero-touch provisioning. Keywords from
+# Extreme's WiNG documentation; a check of the configuration, not of the traffic.
+_WING_REMOTE_RE = re.compile(
+    r"^\s*(?:no\s+)?(controller\s+(?:host|hello-interval|vlan)\b.*|use\s+nsight-policy\b.*|nsight\S*\b.*|"
+    r"\S*(?:cloud|xiq|extremecloud)\S*\b.*|auto-provisioning\S*\b.*|ztp\b.*)$",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+
+def wing_remote_management(config: str) -> list[str]:
+    """Configuration lines that point a WiNG AP at a controller or cloud service (secrets hidden)."""
+    from .commands import redact  # noqa: PLC0415 - parsers doesn't otherwise need commands
+
+    found = []
+    for match in _WING_REMOTE_RE.finditer(clean_output(config or "")):
+        line = match.group(0).strip()
+        if line.lower().startswith("no "):
+            continue  # explicitly turned off
+        found.append(redact(line))
+    return found

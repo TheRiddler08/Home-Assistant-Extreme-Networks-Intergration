@@ -27,7 +27,7 @@ for n in range(1, 53):
         duplex="Full" if up else None, uplink=n == 49, errors=3 if n == 31 else 0,
         rx_kbps=round(random.uniform(5, 40000), 1) if up else 0.0, tx_kbps=round(random.uniform(5, 9000), 1) if up else 0.0,
         rx_bytes=random.randint(10**6, 10**11) if up else 0, tx_bytes=random.randint(10**6, 10**10) if up else 0,
-        neighbor=None, clients=[],
+        neighbor=None, device=None, clients=[],
     )
     if n <= 48:
         delivering = n in (2, 4, 12, 21, 22)
@@ -41,6 +41,11 @@ for n in range(1, 53):
 ports[1]["neighbor"] = {"name": "AH-7c0680", "port": "eth0", "address": "192.168.9.73", "ap": True, "network": False}
 ports[20]["neighbor"] = {"name": "ap-upstairs", "port": "eth0", "address": "192.168.9.74", "ap": True, "network": False}
 ports[48]["neighbor"] = {"name": "core-switch", "port": "1:24", "address": "192.168.8.2", "ap": False, "network": True}
+# What the panel draws on the port: the device recognised there (here from its LLDP announcement).
+ids = {d["name"]: d["entry_id"] for d in snap["devices"]}
+ports[1]["device"] = {"name": "AH-7c0680", "kind": "ap", "entry_id": ids.get("AH-7c0680"), "model": "AP460C", "how": "lldp"}
+ports[20]["device"] = {"name": "ap-upstairs", "kind": "ap", "entry_id": ids.get("ap-upstairs"), "model": None, "how": "lldp"}
+ports[48]["device"] = {"name": "core-switch", "kind": "switch", "entry_id": None, "model": None, "how": "lldp"}
 ports[48]["clients"] = [{"mac": "02:00:00:aa:00:%02x" % i, "vlan": 1} for i in range(12)]
 for port in ports:
     n = int(port["name"])

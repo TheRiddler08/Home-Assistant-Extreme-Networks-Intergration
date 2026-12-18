@@ -60,6 +60,7 @@ from .parsers import (
     parse_wing_clients,
     parse_wing_version,
     parse_wing_wlans,
+    wing_remote_management,
     media_kind,
     parse_exos_mgmt_port,
     parse_exos_port_media,
@@ -249,6 +250,8 @@ class AerohiveData:
     ssids: dict[str, Ssid] = field(default_factory=dict)
     stations: dict[str, Station] = field(default_factory=dict)
     wing_wlans: list[WingWlan] = field(default_factory=list)  # WiNG access points (read only)
+    # WiNG: configuration lines that point it at a controller or cloud; None until the config is read.
+    wing_remote: list[str] | None = None
     details: dict[str, InterfaceDetail] = field(default_factory=dict)
     throughput: dict[str, Throughput] = field(default_factory=dict)
     boot_params: BootParams | None = None
@@ -566,6 +569,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         self._ow_ifnames: dict[str, str] = {}  # wifi-iface section -> ifname (phy0-ap0)
         self._serial: str | None = None
         self._config_text_new = False
+        self._wing_remote: list[str] | None = None
         self._ha_changed = False
         # Instant feedback for controls: key -> (value, monotonic time it was applied)
         self._overrides: dict[tuple[str, ...], tuple[bool, float]] = {}
@@ -779,6 +783,18 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         await self._process_backup(data)
         return data
 
+    def _update_wing_remote_issue(self, found: list[str]) -> None:
+        """Tell the owner when a WiNG AP is set up to be managed from outside the network."""
+        issue_id = self._issue_id("wing_remote_management")
+        if not found:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        ir.async_create_issue(
+            self.hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+            translation_key="wing_remote_management",
+            translation_placeholders={"device": self._device_name(), "lines": "\n".join(found[:20])},
+        )  # fmt: skip
+
     def _update_boot_time(self, data: AerohiveData) -> None:
         if data.version.uptime_seconds is not None:
             boot = dt_util.utcnow() - timedelta(seconds=data.version.uptime_seconds)
@@ -981,13 +997,16 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
                     station.extra["wlan"] = station.ssid
                     station.ssid = ssid_of[station.ssid]
         now = time.monotonic()
+        if self._slow_at is None or now - self._slow_at > SLOW_REFRESH_SECONDS:
+            self._slow_at = now
+            self._config_dirty = True  # every 15 minutes, and on the first poll: the cloud check needs it
         if self._config_dirty:
             self._config_dirty = False
             if out := await self._optional(commands.SHOW_CONFIG_COMMANDS[commands.DIALECT_WING]):
                 self._config_text, self._config_text_new = out, True
-        if self._slow_at is None or now - self._slow_at > SLOW_REFRESH_SECONDS:
-            self._slow_at = now
-            self._config_dirty = True
+                self._wing_remote = wing_remote_management(out)
+                self._update_wing_remote_issue(self._wing_remote)
+        data.wing_remote = self._wing_remote
         self._update_boot_time(data)
         await self._process_backup(data)
         return data
@@ -2060,7 +2079,7 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         for neighbor in self._lldp.values():
             host = neighbor.management_address
             mac = normalize_mac(neighbor.chassis_id)
-            looks_aerohive = is_aerohive_hostname(neighbor.system_name) or is_aerohive_mac(mac)
+            looks_aerohive = is_aerohive_hostname(neighbor.system_name) or is_aerohive_mac(mac) or neighbor.is_wing_ap
             if not host or not looks_aerohive or host in configured or mac in configured:
                 continue
             if neighbor.system_name and neighbor.system_name.lower() in names:

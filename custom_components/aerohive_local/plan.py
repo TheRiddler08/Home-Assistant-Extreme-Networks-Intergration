@@ -485,7 +485,7 @@ class PlanManager:
                     "online": bool(c.last_update_success and c.data is not None),
                     "commands": [self._scrub(cmd.removeprefix(netplan.OPTIONAL), built.secrets) for cmd in built.commands]
                     + [f"(once confirmed) {cmd}" for cmd in built.after],
-                    "warnings": built.warnings,
+                    "warnings": built.warnings + (self._plugged_in_aps(c) if role == ROLE_SWITCH else []),
                     "errors": built.errors,
                 }
             )
@@ -1352,6 +1352,34 @@ class PlanManager:
                 if c.data is not None:
                     c.data.configured_uplinks = set(wanted)
                     c.async_update_listeners()
+
+    def _plugged_in_aps(self, coordinator: AerohiveCoordinator) -> list[str]:
+        """Switch ports where an access point is plugged in but that don't carry every network.
+
+        Only a suggestion: the trunk ports stay as the owner typed them until they change them.
+        """
+        from .snapshot import known_devices, port_device  # noqa: PLC0415 - snapshot imports Home Assistant helpers
+
+        data = coordinator.data
+        if data is None:
+            return []
+        known = known_devices(self.hass)
+        carried = self.port_networks(coordinator)
+        uplinks = data.uplink_ports()
+        ips = {mac.lower(): info.get("ip") for mac, info in (data.neighbors or {}).items() if info.get("ip")}
+        macs: dict[str, list[str]] = {}
+        for entry in data.fdb:
+            if entry.port:
+                macs.setdefault(entry.port, []).append(entry.mac)
+        found = []
+        for port in data.ports():
+            device = port_device(port, data.lldp.get(port), macs.get(port, []), ips, port in uplinks, known, coordinator.config_entry.entry_id)
+            if device and device["kind"] == "ap" and carried.get(port) != "trunk":
+                found.append((port, device["name"]))
+        if not found:
+            return []
+        listed = ", ".join(f"{port} ({name})" for port, name in found)
+        return [f"Access points are plugged into port(s) {listed}: add {', '.join(p for p, _ in found)} to this switch's trunk ports so they get every network"]
 
     # ------------------------------------------------------------------ one port's network, after the setup
 

@@ -29,6 +29,16 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
   VLAN and vendor), its WLANs (enabled or not, SSID, VLAN) and configuration backups with secrets
   hidden. Changes and restarts are refused for now, directly and through the gatekeeper, until
   the commands are checked on a real AP. Built from Extreme's WiNG CLI reference.
+- **The Network panel shows what's plugged into each switch port.** A port with an access point,
+  switch or router on it gets a small picture of it, and the port's window names the device and
+  opens it. The device is found from what it announces on the port (LLDP), or, without that, from
+  its MAC or IP address when it's the only device added to Home Assistant seen there (not on
+  uplinks). WiNG access points such as the AP410i are recognised too, and offered for setup.
+- **The network setup suggests trunk ports** where it sees an access point plugged in that doesn't
+  get every network yet. It only suggests: the trunk ports stay as you set them.
+- **Cloud or controller management check for WiNG access points.** A sensor and a repair notice
+  show configuration settings that hand the AP to a controller, Extreme's cloud, NSight or
+  zero-touch provisioning. Home Assistant doesn't remove them (WiNG is read only for now).
 - [docs/opnsense-lockdown.md](docs/opnsense-lockdown.md): steps that make OPNsense reachable for
   admin, SSH and changes only from your own computer.
 

@@ -57,6 +57,8 @@ check((await panel().locator(".summary .bad .big").textContent()).trim() === "4"
 await panel().locator(".tile").first().click();
 await page.waitForTimeout(200);
 check((await panel().locator(".faceplate .port").count()) === 52, "switch faceplate has 52 ports");
+check((await panel().locator('.faceplate [data-port="21"] .b-dev.k-ap').count()) === 1, "the access point plugged into port 21 shows on it");
+check((await panel().locator('.faceplate [data-port="21"]').getAttribute("title")).includes("Access point: ap-upstairs"), "port 21's title names the access point");
 
 // Port dialog: PoE off, rename, uplink needs confirmation, reboot asks about unsaved changes.
 await panel().locator('.faceplate [data-port="4"]').click();

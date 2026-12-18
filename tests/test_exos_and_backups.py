@@ -528,6 +528,11 @@ async def test_websocket_snapshot_and_subscribe(hass: HomeAssistant, hass_ws_cli
     assert ports["5"]["enabled"] is False and ports["50"]["present"] is False
     assert ports["4"]["poe"]["power_w"] == 15.2 and ports["4"]["poe"]["delivering"]
     assert ports["2"]["neighbor"]["name"] == "AH-7c0680" and ports["2"]["neighbor"]["ap"]
+    # The AP on port 2 is the one added to Home Assistant: the port shows it, linked to its device.
+    ap_entry = next(d["entry_id"] for d in snap["devices"] if d["name"] == "AH-7c0680")
+    assert ports["2"]["device"] == {"name": "AH-7c0680", "kind": "ap", "entry_id": ap_entry, "model": "AP460C", "how": "lldp"}
+    assert ports["49"]["device"]["kind"] == "router" or ports["49"]["device"]["kind"] == "switch"
+    assert ports["1"]["device"] is None  # a PC
     assert ports["49"]["uplink"]
     assert switch["vlans"][0]["ip"] == "192.168.8.20" and switch["ip"] == "192.168.8.20"
     assert switch["features"]["port_names"] and switch["config"]["backups"] == 1

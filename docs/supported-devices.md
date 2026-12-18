@@ -93,6 +93,11 @@ and `show running-config` for backups. It's read only for now: changes and resta
 also through the gatekeeper (`dialect = "wing"`, `allow` empty). Sending the output of those
 commands (secrets removed) lets them be checked against a real AP and changes added.
 
+A **Cloud or controller management** sensor shows any settings in the AP's configuration that
+hand it to a controller, Extreme's cloud, NSight or zero-touch provisioning, and a repair notice
+lists them. That's a check of the configuration, not of the traffic: to be sure the AP can't reach
+the internet, put its management address on a network with Internet turned off in the setup.
+
 ## Feature support by device type
 
 | Feature | APs (HiveOS / IQ Engine) | BR routers | SR switches | ExtremeXOS switches |

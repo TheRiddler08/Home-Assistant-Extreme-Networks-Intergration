@@ -54,6 +54,13 @@ class ProblemDescription(BinarySensorEntityDescription):
 
 PROBLEM_SENSORS: tuple[ProblemDescription, ...] = (
     ProblemDescription(
+        key="remote_management", translation_key="remote_management",
+        device_class=BinarySensorDeviceClass.PROBLEM,
+        value_fn=lambda d: None if d.wing_remote is None else bool(d.wing_remote),
+        exists_fn=lambda d: d.cli == "wing",
+        attrs_fn=lambda d: {"settings_found": d.wing_remote or [], "checked": "the AP's configuration (controller, cloud, NSight, zero-touch)"},
+    ),
+    ProblemDescription(
         key="config_changed_after_reboot", translation_key="config_changed_after_reboot",
         device_class=BinarySensorDeviceClass.PROBLEM,
         value_fn=lambda d: d.backup.changed_after_reboot if d.backup else None,

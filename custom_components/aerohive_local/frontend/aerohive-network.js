@@ -458,6 +458,13 @@ button { font: inherit; color: inherit; }
 .port .b-poe { right: -6px; top: -6px; background: var(--ah-poe); }
 .port .b-up { left: -6px; top: -6px; background: var(--ah-accent); }
 .port .b-err { right: -6px; bottom: -6px; background: var(--ah-err); }
+.port .b-dev { left: 50%; bottom: -8px; transform: translateX(-50%); width: 15px; height: 15px; background: var(--ah-card); color: var(--ah-text); border-color: var(--ah-line); }
+.port .b-dev .icon { width: 11px; height: 11px; stroke-width: 2; }
+.port .b-dev.k-ap { color: var(--ah-accent); }
+.port.has-dev::after { display: none; }
+.port-device { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--ah-line); border-radius: 10px; margin-bottom: 10px; }
+.port-device .pic { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 10px; background: color-mix(in srgb, var(--ah-accent) 12%, var(--ah-card)); color: var(--ah-accent); }
+.port-device .pic .icon { width: 28px; height: 28px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 12px; color: var(--ah-muted); }
 .legend span { display: inline-flex; align-items: center; gap: 5px; }
 .legend i { display: inline-block; width: 14px; height: 11px; border-radius: 2px; border: 1px solid var(--ah-line); }
@@ -600,11 +607,14 @@ function mediaText(port) {
   }
 }
 
+const DEVICE_KINDS = { ap: "Access point", switch: "Switch", router: "Router" };
+
 function portTitle(port) {
   const parts = [`Port ${port.name}${port.label ? ` (${port.label})` : ""}: ${portStatusText(port)}`];
   if (port.media && port.media !== "copper") parts.push(mediaText(port));
   if (port.poe && port.poe.delivering) parts.push(`PoE ${port.poe.power_w ?? 0} W`);
-  if (port.neighbor && port.neighbor.name) parts.push(`→ ${port.neighbor.name}`);
+  if (port.device && port.device.name) parts.push(`→ ${DEVICE_KINDS[port.device.kind] || "device"}: ${port.device.name}`);
+  else if (port.neighbor && port.neighbor.name) parts.push(`→ ${port.neighbor.name}`);
   if (port.uplink) parts.push("uplink");
   return parts.join(", ");
 }
@@ -716,7 +726,9 @@ function renderPort(port, selected, filter) {
   const badges = [
     port.poe && port.poe.delivering ? `<span class="badge b-poe">${icon("bolt")}</span>` : "",
     port.uplink ? `<span class="badge b-up">${icon("up")}</span>` : "",
+    port.device && DEVICE_KINDS[port.device.kind] ? `<span class="badge b-dev k-${esc(port.device.kind)}">${icon(port.device.kind)}</span>` : "",
   ].join("");
+  if (port.device && DEVICE_KINDS[port.device.kind]) classes.push("has-dev");
   return `<button class="${classes.join(" ")}" data-port="${esc(port.name)}" title="${esc(portTitle(port))}" aria-label="${esc(portTitle(port))}">${badges}</button>`;
 }
 
@@ -732,6 +744,7 @@ function renderLegend(device) {
     <span><i style="background:repeating-linear-gradient(135deg,var(--ah-port-down) 0 3px,color-mix(in srgb,var(--ah-text) 18%,var(--ah-card)) 3px 5px)"></i>Disabled</span>
     <span><i style="background:var(--ah-poe);border-radius:50%;width:11px"></i>PoE</span>
     <span><i style="background:var(--ah-accent);border-radius:50%;width:11px"></i>Uplink</span>
+    ${((device && device.ports) || []).some((p) => p.device) ? `<span>${icon("ap")}Access point, switch or router plugged in</span>` : ""}
   </div>`;
 }
 
@@ -1447,6 +1460,12 @@ class AerohiveBase extends HTMLElement {
         ${this._portNetworkSection(device, port, d, busy)}
         ${this._portSpeedSection(device, port, d, busy)}
         <section>
+          ${port.device ? `<div class="port-device">
+            <div class="pic">${icon(DEVICE_KINDS[port.device.kind] ? port.device.kind : "unknown")}</div>
+            <div class="grow"><strong>${esc(port.device.name || "Unknown")}</strong>
+              <div class="muted">${esc(DEVICE_KINDS[port.device.kind] || "Network device")}${port.device.model ? ` · ${esc(port.device.model)}` : ""} · ${port.device.how === "lldp" ? "it announced itself on this port" : "found by its address on this port"}</div></div>
+            ${port.device.entry_id ? `<button class="btn" data-action="open-port-device" data-target="${esc(port.device.entry_id)}">${icon(port.device.kind)}Open</button>` : ""}
+          </div>` : ""}
           <dl class="kv">
             ${neighbor ? `<dt>Connected to</dt><dd><strong>${esc(neighbor.name || "Unknown")}</strong>${neighbor.port ? ` <span class="muted">port ${esc(neighbor.port)}</span>` : ""}${neighbor.address ? `<br><span class="mono">${esc(neighbor.address)}</span>` : ""}</dd>` : ""}
             ${port.media ? `<dt>Port type</dt><dd>${esc(mediaText(port).replace(/^./, (c) => c.toUpperCase()))}</dd>` : ""}
@@ -1672,6 +1691,10 @@ class AerohiveBase extends HTMLElement {
       case "client-open":
         this._dialog = { type: "client", mac: el.dataset.mac, back: dialog ? { ...dialog } : null, focus: '.dialog [data-action="close"]' };
         this._render();
+        break;
+      case "open-port-device":
+        this._closeDialog();
+        if (this._navigate) this._navigate(el.dataset.target);
         break;
       case "client-port":
         this._dialog = { type: "port", device: el.dataset.device, port: el.dataset.port, focus: '.dialog [data-action="close"]' };

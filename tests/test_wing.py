@@ -99,3 +99,52 @@ if HAS_HA:
                 pytest.fail(name)
         assert all(c.startswith("show") for c in client.commands[len(sent) :])
         assert not [c for c in client.commands if not c.startswith("show")]
+
+    async def test_cloud_management_is_reported(hass: HomeAssistant, wing_entry) -> None:
+        from homeassistant.helpers import issue_registry as ir
+
+        sensor = hass.states.get(_id(hass, "binary_sensor", "remote_management"))
+        assert sensor.state == "off" and sensor.attributes["settings_found"] == []
+        client = FakeClient.instances[-1]
+        client.responses["show running-config"] += "controller host 10.0.0.5\n"
+        coordinator = wing_entry.runtime_data
+        coordinator._config_dirty = True
+        await coordinator.async_refresh()
+        await hass.async_block_till_done()
+        sensor = hass.states.get(_id(hass, "binary_sensor", "remote_management"))
+        assert sensor.state == "on" and sensor.attributes["settings_found"] == ["controller host 10.0.0.5"]
+        assert ir.async_get(hass).async_get_issue(DOMAIN, f"wing_remote_management_{wing_entry.entry_id}")
+
+
+def test_controller_and_cloud_settings_are_found() -> None:
+    config = "\n".join([
+        "profile ap410 default-ap410", " controller host 10.0.0.5 pool 1", " use nsight-policy default",
+        " no auto-provisioning-policy", "xiq-client enable", "wlan home", ' ssid "Home Net"', " wpa-wpa2 psk 0 HomeSecret123",
+    ])  # fmt: skip
+    found = parsers.wing_remote_management(config)
+    assert found == ["controller host 10.0.0.5 pool 1", "use nsight-policy default", "xiq-client enable"]
+    assert parsers.wing_remote_management(_responses()["show running-config"]) == []
+
+
+@pytest.mark.skipif(not HAS_HA, reason="Home Assistant not installed")
+def test_device_on_a_switch_port() -> None:
+    from custom_components.aerohive_local.parsers import LldpNeighbor
+    from custom_components.aerohive_local.snapshot import port_device
+
+    known = [
+        {"entry_id": "ap", "name": "Office AP410i", "kind": "ap", "model": "AP410i", "macs": {WING_MAC}, "hosts": {"10.10.10.6"}, "names": {"ap410-1a2b3c"}},
+        {"entry_id": "sw", "name": "Summit", "kind": "switch", "model": "X450e", "macs": {"00:04:96:00:00:01"}, "hosts": {"10.10.10.3"}, "names": set()},
+    ]
+    lldp = LldpNeighbor("7", system_name="ap410-1A2B3C", management_address="10.10.10.6")
+    assert port_device("7", lldp, [], {}, False, known, "sw") == {"name": "Office AP410i", "kind": "ap", "entry_id": "ap", "model": "AP410i", "how": "lldp"}
+    # Not added to Home Assistant: still drawn as an access point, from what it announces.
+    other = LldpNeighbor("8", system_name="ap460-AABBCC", capabilities="Bridge, WLAN Access Point")
+    assert port_device("8", other, [], {}, False, known, "sw")["kind"] == "ap"
+    # No LLDP: its MAC (or the IP learned for a MAC) on the port finds it, unless the port is an uplink.
+    assert port_device("9", None, [WING_MAC, "02:00:00:00:00:01"], {}, False, known, "sw")["entry_id"] == "ap"
+    assert port_device("9", None, ["02:00:00:00:00:02"], {"02:00:00:00:00:02": "10.10.10.6"}, False, known, "sw")["how"] == "mac"
+    assert port_device("9", None, [WING_MAC], {}, True, known, "sw") is None
+    # Two known devices behind one port: no guess.
+    assert port_device("9", None, [WING_MAC, "00:04:96:00:00:01"], {}, False, known, "x") is None
+    # A PC: nothing.
+    assert port_device("1", LldpNeighbor("1", system_name="PC-9"), ["d4:3a:65:00:a5:94"], {}, False, known, "sw") is None
