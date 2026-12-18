@@ -5,6 +5,8 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-18
+
 ### Added
 - **The gatekeeper: a locked-down machine between Home Assistant and the devices,** built for the
   case where someone takes over Home Assistant. It holds the device passwords and checks every
