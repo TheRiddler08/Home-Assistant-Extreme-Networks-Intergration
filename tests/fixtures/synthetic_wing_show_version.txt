@@ -1,0 +1,10 @@
+ap410-1A2B3C version 7.3.1.0-012R
+Copyright (c) 2004-2020 Extreme Networks, Inc. All rights reserved.
+Booted from primary
+
+ap410-1A2B3C uptime is 3 days, 4 hours 5 minutes
+CPU is ARMv8 Processor rev 4 (v8l)
+Base ethernet MAC address is 00-04-96-1A-2B-3C
+System serial number is 1925Y-10456
+Model number is AP410i-WW
+FIPS is not enabled

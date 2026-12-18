@@ -55,7 +55,11 @@ from . import opnsense as opn
 from . import opnsense_setup
 from . import unifi as uf
 from .parsers import (
+    WingWlan,
     combo_port_count,
+    parse_wing_clients,
+    parse_wing_version,
+    parse_wing_wlans,
     media_kind,
     parse_exos_mgmt_port,
     parse_exos_port_media,
@@ -244,6 +248,7 @@ class AerohiveData:
     interfaces: dict[str, Interface] = field(default_factory=dict)
     ssids: dict[str, Ssid] = field(default_factory=dict)
     stations: dict[str, Station] = field(default_factory=dict)
+    wing_wlans: list[WingWlan] = field(default_factory=list)  # WiNG access points (read only)
     details: dict[str, InterfaceDetail] = field(default_factory=dict)
     throughput: dict[str, Throughput] = field(default_factory=dict)
     boot_params: BootParams | None = None
@@ -695,6 +700,8 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
             return await self._fetch_switch(data, version_out)
         if self.client.dialect == commands.DIALECT_EXOS:
             return await self._fetch_exos(data)
+        if self.client.dialect == commands.DIALECT_WING:
+            return await self._fetch_wing(data, version_out)
         data.version = parse_show_version(version_out)
         data.interfaces = await self._read_interfaces()
         usb = [
@@ -955,6 +962,35 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
     @property
     def is_unifi(self) -> bool:
         return self.client.dialect == uf.DIALECT_UNIFI
+
+    @property
+    def is_wing(self) -> bool:
+        return self.client.dialect == commands.DIALECT_WING
+
+    async def _fetch_wing(self, data: AerohiveData, version_out: str) -> AerohiveData:
+        """Poll a WiNG 7 access point (AP410i/e and others): read only for now."""
+        data.version = parse_wing_version(version_out)
+        data.hostname = data.version.raw.get("hostname") or self.client.hostname
+        if out := await self._optional(commands.WING_SHOW_WLANS):
+            data.wing_wlans = parse_wing_wlans(out)
+        if out := await self._optional(commands.WING_SHOW_CLIENTS):
+            ssid_of = {w.name: w.ssid for w in data.wing_wlans}
+            data.stations = parse_wing_clients(out)
+            for station in data.stations.values():
+                if station.ssid in ssid_of:
+                    station.extra["wlan"] = station.ssid
+                    station.ssid = ssid_of[station.ssid]
+        now = time.monotonic()
+        if self._config_dirty:
+            self._config_dirty = False
+            if out := await self._optional(commands.SHOW_CONFIG_COMMANDS[commands.DIALECT_WING]):
+                self._config_text, self._config_text_new = out, True
+        if self._slow_at is None or now - self._slow_at > SLOW_REFRESH_SECONDS:
+            self._slow_at = now
+            self._config_dirty = True
+        self._update_boot_time(data)
+        await self._process_backup(data)
+        return data
 
     async def _fetch_unifi(self, data: AerohiveData) -> AerohiveData:
         """A UniFi access point or switch, as its UniFi Network controller reports it."""
@@ -1814,6 +1850,9 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         active = _CHANGING.get()
         if entry_id in active:
             return None
+        if self.is_wing:
+            # Its change commands haven't been checked on a real WiNG access point yet.
+            raise HomeAssistantError(f"{self._device_name()}: {what} refused: WiNG access points are read only in Home Assistant for now")
         try:
             self._guard.check(self.change_limits, time.monotonic())
         except guard_mod.ChangeRefused as err:
@@ -1928,6 +1967,8 @@ class AerohiveCoordinator(DataUpdateCoordinator[AerohiveData]):
         return {"file": str(backup.path), "created": backup.created.isoformat()}
 
     async def async_save_config(self) -> None:
+        if self.is_wing:
+            raise HomeAssistantError(f"{self._device_name()}: saving refused: WiNG access points are read only in Home Assistant for now")
         self._save_generation += 1  # a scheduled save is covered by this one
         try:
             async with self._save_lock:

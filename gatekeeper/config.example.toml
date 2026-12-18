@@ -53,7 +53,8 @@ web_port = 8081
 # One table per device. The id (after "devices.") is what Home Assistant picks when you add it.
 #
 # dialect is the kind of CLI the device has, and it's required: "hiveos" (Aerohive access
-# points and the BR100), "exos" (ExtremeXOS switches) or "switch" (SR switches). Home
+# points and the BR100), "exos" (ExtremeXOS switches), "switch" (SR switches) or "wing"
+# (WiNG 7 access points such as the AP410i; read only for now, so leave allow empty). Home
 # Assistant can't change it.
 #
 # allow lists the kinds of change Home Assistant may make. Leave it empty and the device is
@@ -94,6 +95,13 @@ web_port = 8081
 #allow = ["switch_ports", "poe", "restart"]
 #approve = ["restart"]
 #max_changes_per_hour = 60
+
+#[devices.ap410]
+#name = "Office AP410i"
+#host = "10.10.10.6"
+#username = "admin"
+#dialect = "wing"
+#allow = []                 # WiNG access points are read only for now
 
 #[devices.ap1]
 #name = "Living room AP"

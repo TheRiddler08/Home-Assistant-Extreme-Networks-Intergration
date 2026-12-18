@@ -114,9 +114,15 @@ _UCI_SECRET_RE = re.compile(
 )
 
 
+# WiNG writes a secret as "<keyword> <encryption type 0-2> <value>", e.g. "wpa-wpa2 psk 0 S3cret",
+# "user admin password 1 <hash> role superuser", "community 0 public".
+_WING_SECRET_RE = re.compile(r"(?i)\b(psk|key|password|community|secret|passphrase)\s+([0-9])\s+(\"[^\"]*\"|\S+)")
+
+
 def redact(text: str) -> str:
     """Hide secrets that may appear in a command line or config output."""
-    text = _SECRET_ARG_RE.sub(lambda m: f"{m.group(1)} ***", text or "")
+    text = _WING_SECRET_RE.sub(lambda m: f"{m.group(1)} {m.group(2)} ***", text or "")
+    text = _SECRET_ARG_RE.sub(lambda m: f"{m.group(1)} ***", text)
     return _UCI_SECRET_RE.sub(lambda m: f"{m.group(1)}***", text)
 
 
@@ -327,11 +333,21 @@ def exos_port_display_string(port: str, text: str) -> str:
     return f"configure ports {port} display-string {text}"
 
 
+# --------------------------------------------------------------------------
+# WiNG 7 access points (Extreme AP410i/e, AP460i/e, and the Universal APs in WiNG mode)
+# --------------------------------------------------------------------------
+# Read only for now: the commands are from Extreme's WiNG CLI reference; the output layouts
+# are parsed by their column headers and haven't been checked against a real AP yet.
+DIALECT_WING = "wing"
+WING_SHOW_CLIENTS = "show wireless client"
+WING_SHOW_WLANS = "show wireless wlan config"
+
 # Commands that read the full configuration, per CLI dialect (for backups).
 SHOW_CONFIG_COMMANDS = {
     DIALECT_HIVEOS: "show running-config",
     DIALECT_SWITCH: "show running-config",
     DIALECT_EXOS: EXOS_SHOW_CONFIG,
+    DIALECT_WING: "show running-config",
 }
 
 

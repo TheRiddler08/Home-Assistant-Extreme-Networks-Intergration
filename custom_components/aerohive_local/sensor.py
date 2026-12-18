@@ -38,6 +38,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .commands import DIALECT_WING
 from .const import CONF_RAW_SENSORS, CONF_TRACKED_CLIENTS, DEFAULT_RAW_SENSORS
 from .coordinator import AerohiveConfigEntry, AerohiveCoordinator, AerohiveData
 from .entity import (
@@ -189,7 +190,7 @@ DEVICE_SENSORS: tuple[DeviceSensorDescription, ...] = (
     ),
     DeviceSensorDescription(
         key="clients", translation_key="clients", state_class=SensorStateClass.MEASUREMENT,
-        exists_fn=lambda d: bool(d.radio_names()),
+        exists_fn=lambda d: bool(d.radio_names()) or d.cli == DIALECT_WING,
         value_fn=lambda d: len(d.stations),
         attrs_fn=lambda d: {"clients": _client_list(d)},
     ),
@@ -203,6 +204,17 @@ DEVICE_SENSORS: tuple[DeviceSensorDescription, ...] = (
             "configured": sorted(d.ssids),
             "not_broadcasting": sorted(s for s in d.ssids if not d.ssid_broadcasting(s)),
         },
+    ),
+    DeviceSensorDescription(
+        key="wlans_enabled", translation_key="wlans_enabled", state_class=SensorStateClass.MEASUREMENT,
+        exists_fn=lambda d: d.cli == DIALECT_WING,
+        value_fn=lambda d: sum(1 for w in d.wing_wlans if w.enabled),
+        attrs_fn=lambda d: {
+            "enabled": [w.ssid for w in d.wing_wlans if w.enabled],
+            "disabled": [w.ssid for w in d.wing_wlans if not w.enabled],
+            "wlans": [{"name": w.name, "ssid": w.ssid, "enabled": w.enabled, "vlan": w.vlan,
+                       "encryption": w.encryption, "authentication": w.authentication} for w in d.wing_wlans],
+        },  # fmt: skip
     ),
     DeviceSensorDescription(
         key="cpu_usage", translation_key="cpu_usage", native_unit_of_measurement=PERCENTAGE,

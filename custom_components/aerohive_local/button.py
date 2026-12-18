@@ -10,6 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import Entity
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .commands import DIALECT_WING
 from .coordinator import AerohiveConfigEntry, AerohiveCoordinator, AerohiveData
 from .entity import AerohiveEntity, async_add_dynamic_entities, port_label
 from .overview import async_setup_platform_entities, is_overview
@@ -26,8 +27,11 @@ async def async_setup_entry(
     coordinator = entry.runtime_data
 
     def factory(data: AerohiveData) -> Iterable[tuple[str, Callable[[], Entity]]]:
-        yield "reboot", lambda: AerohiveRebootButton(coordinator)
         yield "refresh", lambda: AerohiveRefreshButton(coordinator)
+        if data.cli == DIALECT_WING:  # read only for now: nothing that changes or restarts it
+            yield "backup_config", lambda: AerohiveActionButton(coordinator, "backup_config", "mdi:content-save-cog", "async_backup_config")
+            return
+        yield "reboot", lambda: AerohiveRebootButton(coordinator)
         for key, icon, action in (
             ("save_config", "mdi:content-save", "async_save_config"),
             ("backup_config", "mdi:content-save-cog", "async_backup_config"),

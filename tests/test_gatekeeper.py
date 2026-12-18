@@ -526,3 +526,14 @@ async def test_bad_requests_reach_no_device(gatekeeper) -> None:
     async with session.post(f"{url}/v1/devices/br100/run", json={"command": "show version", "hide": "x"}) as resp:
         assert resp.status == 400
     assert gk.devices["br100"].client.sent == []
+
+
+def test_wing_access_points_are_read_only(tmp_path) -> None:
+    assert policy.check("wing", "show wireless client", set()).allowed
+    for command in ("wlan home", "shutdown", "commit write memory", "reload", "ssid x"):
+        assert not policy.check("wing", command, ALL).allowed, command
+    assert not policy.check_reboot("wing", "reload", ALL).allowed
+    ap = {"host": "10.10.10.6", "username": "admin", "dialect": "wing"}
+    assert make_config(tmp_path, {"ap410": ap}).devices["ap410"].dialect == "wing"
+    with pytest.raises(ConfigError, match="read only"):
+        make_config(tmp_path, {"ap410": {**ap, "allow": ["wifi"]}})

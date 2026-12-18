@@ -30,6 +30,7 @@ from .core import commands
 DIALECT_HIVEOS = "hiveos"
 DIALECT_EXOS = "exos"
 DIALECT_SWITCH = "switch"
+DIALECT_WING = "wing"  # WiNG 7 access points (AP410i/e): reads only, until their changes are checked on a real AP
 
 CATEGORIES = ("wifi", "keys", "switch_ports", "poe", "vlans", "dhcp", "clients", "restart")
 MAX_COMMAND_LENGTH = 512
@@ -91,6 +92,7 @@ CHANGES: dict[str, dict[str, list[re.Pattern[str]]]] = {
         ),
     },
     DIALECT_SWITCH: {},  # filled in below from SWITCH_MODE_CHANGES
+    DIALECT_WING: {},
 }
 
 # SR switches: each change is only valid in one CLI mode, so it is only passed on in that mode.

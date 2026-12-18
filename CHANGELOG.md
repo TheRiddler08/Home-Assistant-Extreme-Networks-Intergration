@@ -24,6 +24,11 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 - **Router steps** action (admin only): Home Assistant writes the OPNsense part of the network
   setup as a list and a file, which you run yourself on the gatekeeper with
   `aerohive-gatekeeper opnsense-apply`; nothing in Home Assistant runs commands on OPNsense.
+- **Extreme AP410i / AP410e (WiNG 7), read only, preview.** The AP is recognised from its
+  `show version`; you get its model, firmware and uptime, its wireless clients (with IP, WLAN,
+  VLAN and vendor), its WLANs (enabled or not, SSID, VLAN) and configuration backups with secrets
+  hidden. Changes and restarts are refused for now, directly and through the gatekeeper, until
+  the commands are checked on a real AP. Built from Extreme's WiNG CLI reference.
 - [docs/opnsense-lockdown.md](docs/opnsense-lockdown.md): steps that make OPNsense reachable for
   admin, SSH and changes only from your own computer.
 

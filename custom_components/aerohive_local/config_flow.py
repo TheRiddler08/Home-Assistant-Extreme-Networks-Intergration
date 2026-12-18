@@ -31,7 +31,7 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 
 from . import async_create_client, commands
 from .client import AerohiveAuthError, AerohiveError
-from .commands import DIALECT_EXOS, DIALECT_SWITCH
+from .commands import DIALECT_EXOS, DIALECT_SWITCH, DIALECT_WING
 from .const import (
     CONF_API_SECRET,
     CONF_DETAILED_STATS,
@@ -86,6 +86,7 @@ from .parsers import (
     parse_exos_show_switch,
     parse_show_interface,
     parse_show_version,
+    parse_wing_version,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -235,12 +236,12 @@ async def _probe(hass: HomeAssistant, data: dict[str, Any]) -> dict[str, Any]:
         version_out = await client.run("show version")
         if (detected := dialect_from_version(version_out)) and detected != client.dialect:
             await client.async_set_dialect(detected)
-        version = parse_show_version(version_out)
+        version = parse_wing_version(version_out) if client.dialect == DIALECT_WING else parse_show_version(version_out)
         mac, platform = version.mac, version.platform
         if client.dialect == DIALECT_EXOS:
             info = parse_exos_show_switch(await client.run(commands.EXOS_SHOW_SWITCH))
             mac, platform = info.mac, info.system_type
-        elif client.dialect != DIALECT_SWITCH:
+        elif client.dialect not in (DIALECT_SWITCH, DIALECT_WING):
             interfaces = parse_show_interface(await client.run("show interface"))
             mgt = interfaces.get("mgt0")
             mac = (mgt.mac if mgt else None) or mac

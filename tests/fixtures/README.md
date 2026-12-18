@@ -8,3 +8,5 @@
   real captures from `aerohive_local.run_show_command` when they're available.
 - `synthetic_exos_*.txt`: hand-written ExtremeXOS (Summit X450e) output following the documented
   EXOS 12.x/15.x formats, until real captures are available.
+- `synthetic_wing_*.txt`: hand-written WiNG 7 output (Extreme AP410i/e) following the layouts in
+  Extreme's WiNG CLI reference, until real captures are available.

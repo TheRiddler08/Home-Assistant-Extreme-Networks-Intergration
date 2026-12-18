@@ -400,6 +400,9 @@
       },
       "vlans": {
         "name": "VLANs"
+      },
+      "wlans_enabled": {
+        "name": "WLANs enabled"
       }
     },
     "button": {

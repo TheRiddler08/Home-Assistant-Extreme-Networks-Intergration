@@ -471,6 +471,8 @@ def dialect_from_version(text: str) -> str | None:
         return "switch"
     if re.search(r"\b(?:HiveOS|IQ Engine)\b", text):
         return "hiveos"
+    if _WING_VERSION_RE.search(text) and re.search(r"^Model number is ", text, re.MULTILINE):
+        return "wing"
     return None
 
 
@@ -2449,3 +2451,122 @@ def to_dict(obj: Any) -> Any:
     if isinstance(obj, dict):
         return {k: to_dict(v) for k, v in obj.items()}
     return obj
+
+
+# --------------------------------------------------------------------------
+# WiNG 7 access points (AP410i/e and others). Read only; layouts from Extreme's CLI reference.
+# --------------------------------------------------------------------------
+
+_WING_VERSION_RE = re.compile(r"^(?P<host>\S+) version (?P<version>\d+\.\d+\.\d+\.\d+-\S+)", re.MULTILINE)
+_WING_FIELDS = {
+    "uptime": re.compile(r"^\S+ uptime is (?P<v>.+)$", re.MULTILINE),
+    "mac": re.compile(r"^Base ethernet MAC address is (?P<v>\S+)", re.MULTILINE),
+    "serial": re.compile(r"^System serial number is (?P<v>\S+)", re.MULTILINE),
+    "model": re.compile(r"^Model number is (?P<v>\S+)", re.MULTILINE),
+}
+
+
+def parse_wing_version(text: str) -> VersionInfo:
+    """'show version' on WiNG: "ap410-1A2B3C version 7.3.1.0-012R", "Model number is AP410i-WW"."""
+    text = clean_output(text or "")
+    info = VersionInfo(os_name="WiNG")
+    if match := _WING_VERSION_RE.search(text):
+        info.firmware = match.group("version")
+        info.version = f"WiNG {info.firmware}"
+        info.raw["hostname"] = match.group("host")
+    found = {key: m.group("v").strip() for key, rx in _WING_FIELDS.items() if (m := rx.search(text))}
+    info.uptime_seconds = parse_uptime(found.get("uptime"))
+    info.mac = normalize_mac(found.get("mac"))
+    info.serial = found.get("serial")
+    model = found.get("model")
+    # "AP410i-WW" -> platform "AP410i"; the region suffix is kept in raw.
+    info.platform = model.split("-")[0] if model else None
+    if model:
+        info.raw["model"] = model
+    return info
+
+
+def _wing_table(text: str, first: str) -> list[dict[str, str]]:
+    """Rows of a WiNG table, by its column headers (the header line starts with ``first``).
+
+    The columns are fixed width: each value is cut at the next header's position, so values
+    with spaces (a vendor "Raspberry Pi", an SSID "Home Net") stay whole.
+    """
+    lines = clean_output(text or "").splitlines()
+    at = next((n for n, line in enumerate(lines) if line.strip().startswith(first + " ")), None)
+    if at is None:
+        return []
+    header = lines[at]
+    starts = [m.start() for m in re.finditer(r"\S+", header)]
+    names = header.split()
+    rows = []
+    for line in lines[at + 1 :]:
+        if not line.strip() or set(line.strip()) <= {"-", "="}:
+            continue
+        if line.strip().lower().startswith("total "):
+            break
+        row = {}
+        for n, (name, start) in enumerate(zip(names, starts, strict=True)):
+            # A value can start a little before its header (right-aligned numbers): cut at the
+            # space nearest to each boundary.
+            lo = _cut(line, start) if n else 0
+            hi = _cut(line, starts[n + 1]) if n + 1 < len(starts) else len(line)
+            row[name] = line[lo:hi].strip()
+        rows.append(row)
+    return rows
+
+
+def _cut(line: str, pos: int) -> int:
+    """The column boundary nearest ``pos``: the start of the word under or just after it."""
+    if pos >= len(line):
+        return len(line)
+    while pos > 0 and line[pos - 1] != " " and line[pos] != " ":
+        pos -= 1
+    return pos
+
+
+def parse_wing_clients(text: str) -> dict[str, Station]:
+    """'show wireless client': MAC, IP, VENDOR, RADIO-ID, WLAN, VLAN, STATE."""
+    out: dict[str, Station] = {}
+    for row in _wing_table(text, "MAC"):
+        mac = normalize_mac(row.get("MAC"))
+        if not mac:
+            continue
+        ip = row.get("IP") or None
+        radio = row.get("RADIO-ID") or ""
+        station = Station(
+            mac=mac, ip=ip if ip and ip not in ("0.0.0.0", "-") else None, ssid=row.get("WLAN") or None, vlan=row.get("VLAN") or None
+        )
+        station.extra.update({k: v for k, v in (("vendor", row.get("VENDOR")), ("state", row.get("STATE")),
+                                                ("radio", radio.rsplit(":", 1)[-1] or None)) if v})  # fmt: skip
+        out[mac] = station
+    return out
+
+
+@dataclass
+class WingWlan:
+    """One row of 'show wireless wlan config'."""
+
+    name: str
+    enabled: bool
+    ssid: str
+    encryption: str | None = None
+    authentication: str | None = None
+    vlan: str | None = None
+
+
+def parse_wing_wlans(text: str) -> list[WingWlan]:
+    """'show wireless wlan config': NAME, ENABLE, SSID, ENCRYPTION, AUTHENTICATION, VLAN."""
+    wlans = []
+    for row in _wing_table(text, "NAME"):
+        name = row.get("NAME")
+        if not name:
+            continue
+        wlans.append(
+            WingWlan(
+                name=name, enabled=row.get("ENABLE", "").upper().startswith("Y"), ssid=row.get("SSID") or name,
+                encryption=row.get("ENCRYPTION") or None, authentication=row.get("AUTHENTICATION") or None,
+                vlan=row.get("VLAN") or None,
+            )
+        )  # fmt: skip
+    return wlans

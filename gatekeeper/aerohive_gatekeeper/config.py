@@ -46,7 +46,7 @@ DEFAULT_APPROVAL_TIMEOUT = 300
 STATE_DIR = Path("/var/lib/aerohive-gatekeeper")
 APPROVALS_DIR = Path("/var/lib/aerohive-gatekeeper-approvals")
 DEVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-DIALECTS = (policy.DIALECT_HIVEOS, policy.DIALECT_EXOS, policy.DIALECT_SWITCH)
+DIALECTS = (policy.DIALECT_HIVEOS, policy.DIALECT_EXOS, policy.DIALECT_SWITCH, policy.DIALECT_WING)
 
 
 class ConfigError(ValueError):
@@ -197,6 +197,8 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         dialect = table.get("dialect")
         if dialect not in DIALECTS:
             raise ConfigError(f"{where} dialect is required: one of {', '.join(DIALECTS)}")
+        if dialect == policy.DIALECT_WING and allow:
+            raise ConfigError(f"{where}: WiNG access points are read only for now, so allow must be empty")
         read_only = table.get("read_only", False)
         if not isinstance(read_only, bool):
             raise ConfigError(f"{where} read_only must be true or false")
