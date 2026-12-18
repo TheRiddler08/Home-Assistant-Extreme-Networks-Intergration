@@ -171,7 +171,7 @@ class GatekeeperClient:
         data = await self._post(
             "run",
             {"command": command, "timeout": timeout, "confirm": confirm, "retry": retry,
-             "check": check, "keep_mode": keep_mode, "hide": [h for h in hide if h]},
+             "check": check, "hide": [h for h in hide if h]},
         )  # fmt: skip
         return str(data.get("output", ""))
 

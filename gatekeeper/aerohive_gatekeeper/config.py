@@ -166,7 +166,7 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         approvals_dir=Path(srv.get("approvals_dir", APPROVALS_DIR)),
         approval_timeout=_int(srv.get("approval_timeout", DEFAULT_APPROVAL_TIMEOUT), "[server] approval_timeout", 30, 300),
         max_waiting_approvals=_int(srv.get("max_waiting_approvals", DEFAULT_MAX_WAITING_APPROVALS), "[server] max_waiting_approvals", 1, 10),
-        web_listen=_str(srv.get("web_listen", "127.0.0.1"), "[server] web_listen"),
+        web_listen=_loopback(srv.get("web_listen", "127.0.0.1")),
         web_port=_int(srv.get("web_port", 8081), "[server] web_port", 1, 65535),
     )
     alerts = _alerts(raw.get("alerts") or {})
@@ -231,6 +231,17 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         if dev_id not in devices:
             raise ConfigError(f"secrets.toml has [devices.{dev_id}] but config.toml doesn't")
     return Config(server, devices, alerts)
+
+
+def _loopback(value: Any) -> str:
+    """The diagnostics page is served only on this machine; Caddy asks for the login in front of it."""
+    text = _str(value, "[server] web_listen")
+    try:
+        if ipaddress.ip_address(text).is_loopback:
+            return text
+    except ValueError:
+        pass
+    raise ConfigError("[server] web_listen must be 127.0.0.1: the diagnostics page is only reached through Caddy, which asks for the login")
 
 
 def _alerts(table: Any) -> AlertConfig:

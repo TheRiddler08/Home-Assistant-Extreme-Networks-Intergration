@@ -13,7 +13,10 @@ if str(ROOT / "gatekeeper") not in sys.path:
     sys.path.insert(0, str(ROOT / "gatekeeper"))
 
 from aerohive_gatekeeper.config import parse
-from aerohive_gatekeeper.server import Approvals, AuditLog, Gatekeeper
+from aerohive_gatekeeper.api import api_app
+from aerohive_gatekeeper.approvals import Approvals
+from aerohive_gatekeeper.audit import AuditLog
+from aerohive_gatekeeper.engine import Gatekeeper
 
 
 def make_config(
@@ -53,7 +56,7 @@ async def start_gatekeeper(tmp: Path, config: Any, factory: Callable[[Any], Any]
     srv = config.server
     gk.approvals = Approvals(srv.pending_dir, srv.approvals_dir, approval_timeout, srv.max_waiting_approvals, poll=0.05)
     (tmp / "approvals").mkdir(exist_ok=True)
-    runner = web.AppRunner(gk.app())
+    runner = web.AppRunner(api_app(gk))
     await runner.setup()
     port = free_port()
     await web.TCPSite(runner, "127.0.0.1", port).start()

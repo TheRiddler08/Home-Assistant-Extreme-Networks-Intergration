@@ -173,6 +173,7 @@ def test_settings_are_checked(tmp_path) -> None:
     assert "dialect is required" in bad({"server": srv, "devices": {"br100": no_dialect}})
     assert "approve may only" in bad({"server": srv, "devices": {"br100": {**good, "approve": ["restart"]}}})
     assert "unknown setting" in bad({"server": {**srv, "token_file": "x"}, "devices": {"br100": good}})
+    assert "web_listen" in bad({"server": {**srv, "web_listen": "0.0.0.0"}, "devices": {"br100": good}})
     assert "url" in bad({"server": srv, "devices": {"br100": good}, "alerts": {"url": "ftp://x"}})
     assert "events" in bad({"server": srv, "devices": {"br100": good}, "alerts": {"url": "udp://10.0.0.5:5000", "events": ["all"]}})
     cfg = parse({"server": srv, "devices": {"br100": good}, "alerts": {"url": "udp://10.0.0.5:5000", "format": "json"}},
@@ -425,7 +426,7 @@ async def test_alerts_reach_the_alert_device(tmp_path) -> None:
 
 def test_alert_text_format() -> None:
     from aerohive_gatekeeper.config import AlertConfig
-    from aerohive_gatekeeper.server import Alerts
+    from aerohive_gatekeeper.alerts import Alerts
 
     text = Alerts(AlertConfig(url="http://x")).\
         _text({"event": "changes", "device_name": "BR100", "message": "2 changes", "commands": [f"c{i}" for i in range(7)]})
@@ -483,10 +484,11 @@ async def test_audit_log_and_diagnostics_hide_secrets(gatekeeper, tmp_path) -> N
 
 
 async def test_diagnostics_app(gatekeeper) -> None:
+    from aerohive_gatekeeper.api import diagnostics_app
     from aiohttp import web
 
     _url, gk, session = gatekeeper
-    runner = web.AppRunner(gk.diagnostics_app())
+    runner = web.AppRunner(diagnostics_app(gk))
     await runner.setup()
     port = free_port()
     await web.TCPSite(runner, "127.0.0.1", port).start()
@@ -509,3 +511,18 @@ def test_address_forms() -> None:
     for bad in ("https://10.0.0.1", "ftp://x", "http://user@host", "http://host/path"):
         with pytest.raises(ValueError):
             normalize_url(bad)
+
+
+async def test_bad_requests_reach_no_device(gatekeeper) -> None:
+    url, gk, session = gatekeeper
+    async with session.post(f"{url}/v1/devices/nope/run", json={"command": "show version"}) as resp:
+        assert resp.status == 404 and (await resp.json())["error"] == "not_found"
+    async with session.post(f"{url}/v1/devices/br100/run", data="not json") as resp:
+        assert resp.status == 400
+    async with session.post(f"{url}/v1/devices/br100/run", json={"command": ["show", "version"]}) as resp:
+        assert resp.status == 400
+    async with session.post(f"{url}/v1/devices/br100/sequence", json={"commands": []}) as resp:
+        assert resp.status == 400
+    async with session.post(f"{url}/v1/devices/br100/run", json={"command": "show version", "hide": "x"}) as resp:
+        assert resp.status == 400
+    assert gk.devices["br100"].client.sent == []

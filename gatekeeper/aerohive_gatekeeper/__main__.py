@@ -58,19 +58,17 @@ def _ask_yes(prompt: str, assume_yes: bool) -> bool:
 def cmd_serve(args: argparse.Namespace) -> None:
     from aiohttp import web
 
-    from .server import Gatekeeper, ssh_client_factory
+    from .api import api_app, diagnostics_app
+    from .engine import Gatekeeper, ssh_client_factory
 
     cfg = _load(args)
     if not cfg.server.known_hosts.exists():
         sys.exit(f"{cfg.server.known_hosts} is missing. Run: aerohive-gatekeeper trust --all")
-    with contextlib.suppress(ValueError):
-        if not ipaddress.ip_address(cfg.server.web_listen).is_loopback:
-            sys.exit("[server] web_listen must be 127.0.0.1: the diagnostics page is only reached through Caddy, which asks for the password")
     gk = Gatekeeper(cfg, ssh_client_factory(cfg.server.known_hosts))
 
     async def run() -> None:
-        api = web.AppRunner(gk.app(), access_log=None)
-        diag = web.AppRunner(gk.diagnostics_app(), access_log=None)
+        api = web.AppRunner(api_app(gk), access_log=None)
+        diag = web.AppRunner(diagnostics_app(gk), access_log=None)
         await api.setup()
         await diag.setup()
         await web.TCPSite(api, cfg.server.listen, cfg.server.port).start()
