@@ -3,6 +3,20 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
+## [Unreleased]
+
+### Added
+- **The gatekeeper: a locked-down machine between Home Assistant and the devices.** It holds the
+  device passwords and checks every command before passing it on: reads go through, each kind of
+  change (Wi-Fi, keys, ports, PoE, VLANs, DHCP, clients, restart) only where you allow it for that
+  device, and everything else is refused, such as logins, management addresses, routes, SSH and
+  firmware. It verifies device SSH keys, limits changes per hour, hides secrets in what it returns
+  and logs every request. Home Assistant reaches it over HTTPS with a token and a pinned
+  certificate, through the new **Through a gatekeeper** choice when adding a device, and keeps no
+  device passwords. An install script sets it up on Ubuntu Server 24.04 (for example a Proxmox VM)
+  with a firewall, automatic security updates and key-only SSH. For HiveOS, ExtremeXOS and SR
+  switches for now. See [gatekeeper/README.md](gatekeeper/README.md).
+
 ## [0.31.0] - 2026-12-18
 
 ### Added

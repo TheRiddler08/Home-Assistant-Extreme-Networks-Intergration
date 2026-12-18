@@ -1,0 +1,45 @@
+# Aerohive gatekeeper settings. No passwords here: they go in secrets.toml (root only).
+# After a change: aerohive-gatekeeper check && systemctl restart aerohive-gatekeeper
+
+[server]
+listen = "0.0.0.0"
+port = 8443
+# Only these addresses may use the gatekeeper: Home Assistant's.
+allowed_clients = ["HA_ADDRESS"]
+audit_log = "/var/log/aerohive-gatekeeper/audit.jsonl"
+
+# One table per device. The id (after "devices.") is what Home Assistant picks when you add it.
+#
+# allow lists the kinds of change Home Assistant may make. Leave it empty and the device is
+# read only: Home Assistant can watch it but change nothing. The kinds are:
+#   wifi     SSIDs: create, delete, hide, client limit, which radios
+#   keys     Wi-Fi passwords and per-device keys (private PSK users)
+#   ports    turn Ethernet ports on and off, speed, duplex, port names
+#   poe      PoE power on, off and power-cycle
+#   vlans    create and delete VLANs, put ports in VLANs
+#   dhcp     turn the BR100's DHCP server off (it can't turn one on)
+#   clients  disconnect a Wi-Fi client
+#   restart  reboot the device
+# Saving the configuration is allowed whenever any change is.
+# Commands outside these kinds are always refused: logins and accounts, management addresses,
+# routes, SSH, SNMP and time settings, firmware, resets and restoring whole configurations.
+
+#[devices.br100]
+#name = "BR100"
+#host = "192.168.85.1"
+#username = "admin"
+#allow = ["dhcp"]
+#max_changes_per_hour = 30
+
+#[devices.summit]
+#name = "Summit X450e"
+#host = "10.10.10.3"
+#username = "admin"
+#allow = ["ports", "poe"]
+#max_changes_per_hour = 60
+
+#[devices.ap1]
+#name = "Living room AP"
+#host = "10.10.10.4"
+#username = "admin"
+#allow = []                 # read only

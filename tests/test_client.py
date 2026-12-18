@@ -18,6 +18,7 @@ from custom_components.aerohive_local.client import (
     AerohiveAuthError,
     AerohiveClient,
     AerohiveCommandError,
+    AerohiveConnectionError,
 )
 from custom_components.aerohive_local.parsers import parse_show_interface, parse_show_ssid
 
@@ -616,3 +617,25 @@ async def test_openwrt_shell_is_detected_and_json_comes_back_clean() -> None:
         await client.close()
         srv.close()
         await srv.wait_closed()
+
+
+async def test_known_hosts_refuses_a_device_whose_key_isnt_trusted(server, tmp_path) -> None:
+    """The gatekeeper checks device host keys: an unknown key gets no login attempt."""
+    from aerohive_gatekeeper.__main__ import _fetch_host_key
+
+    port, device = server
+    empty = tmp_path / "known_hosts_empty"
+    empty.write_text("")
+    client = AerohiveClient("127.0.0.1", port, USER, PASSWORD, min_interval=0, command_timeout=10, known_hosts=str(empty))
+    with pytest.raises(AerohiveConnectionError):
+        await client.run("show interface")
+    assert device.sessions == 0
+
+    key = await _fetch_host_key("127.0.0.1", port)  # what `aerohive-gatekeeper trust` records
+    known = tmp_path / "known_hosts"
+    known.write_text(f"[127.0.0.1]:{port} {key.export_public_key('openssh').decode().strip()}\n")
+    client = AerohiveClient("127.0.0.1", port, USER, PASSWORD, min_interval=0, command_timeout=10, known_hosts=str(known))
+    try:
+        assert "AP460C" in await client.run("show interface")
+    finally:
+        await client.close()

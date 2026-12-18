@@ -9,7 +9,8 @@
           "manual": "Enter IP address manually",
           "opnsense": "OPNsense router (API key)",
           "unifi": "UniFi access points and switches (UniFi controller)",
-          "serial": "Switch on its serial console (USB-serial adapter)"
+          "serial": "Switch on its serial console (USB-serial adapter)",
+          "gatekeeper": "Through a gatekeeper (Home Assistant keeps no device passwords)"
         }
       },
       "manual": {
@@ -67,7 +68,8 @@
           "username": "Username",
           "password": "Password",
           "api_key": "API key",
-          "api_secret": "API secret"
+          "api_secret": "API secret",
+          "gatekeeper_token": "Gatekeeper token"
         }
       },
       "opnsense": {
@@ -126,6 +128,28 @@
           "baudrate": "9600 unless you changed the switch's console speed",
           "scan_interval": "At least 120 recommended: a console at 9600 baud reads about 1 KB a second"
         }
+      },
+      "gatekeeper": {
+        "title": "Gatekeeper",
+        "description": "The gatekeeper is a separate, locked-down machine that holds your devices' passwords and checks every command Home Assistant asks it to run. On the gatekeeper, `aerohive-gatekeeper token` makes the token and `aerohive-gatekeeper fingerprint` shows the fingerprint.",
+        "data": {
+          "gatekeeper_url": "Gatekeeper address",
+          "gatekeeper_token": "Token",
+          "gatekeeper_fingerprint": "Certificate fingerprint"
+        },
+        "data_description": {
+          "gatekeeper_url": "e.g. https://10.10.10.30:8443",
+          "gatekeeper_token": "Shown once when it was made on the gatekeeper",
+          "gatekeeper_fingerprint": "64 hexadecimal digits, as the gatekeeper prints them (colons are fine). Home Assistant only talks to a gatekeeper with this certificate."
+        }
+      },
+      "gatekeeper_device": {
+        "title": "Which device?",
+        "description": "Devices set up on the gatekeeper. What Home Assistant may change on each one is set on the gatekeeper.",
+        "data": {
+          "gatekeeper_device": "Device",
+          "scan_interval": "Update interval (seconds)"
+        }
       }
     },
     "error": {
@@ -135,14 +159,17 @@
       "password_or_key": "Enter a password or an SSH key path.",
       "unknown": "Unexpected error, see the log.",
       "no_devices_found": "No devices found by the network scan. Enter the IP address manually.",
-      "no_device_chosen": "Choose at least one device"
+      "no_device_chosen": "Choose at least one device",
+      "gatekeeper_address": "Check the address (https://host:port) and the fingerprint (64 hexadecimal digits)",
+      "gatekeeper_certificate": "The gatekeeper's certificate doesn't match this fingerprint"
     },
     "abort": {
       "already_configured": "This device is already configured.",
       "reauth_successful": "Re-authentication was successful.",
       "already_in_progress": "Setup for this device is already in progress.",
       "not_aerohive_device": "This device isn't an Aerohive / Extreme Networks access point or switch.",
-      "no_unifi_devices": "The controller has no access points or switches that aren't added yet"
+      "no_unifi_devices": "The controller has no access points or switches that aren't added yet",
+      "no_gatekeeper_devices": "The gatekeeper has no devices that aren't set up here already"
     },
     "flow_title": "{name} ({host})",
     "progress": {

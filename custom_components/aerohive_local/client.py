@@ -162,8 +162,12 @@ class AerohiveClient:
         min_interval: float = MIN_COMMAND_INTERVAL,
         serial_port: str | None = None,
         baudrate: int = 9600,
+        known_hosts: Any | None = None,
     ) -> None:
         self._serial_port = serial_port
+        # None: accept any host key (Home Assistant's default). The gatekeeper passes the path of
+        # its known_hosts file so a device that changed its key (or an impostor) is refused.
+        self._known_hosts = known_hosts
         self._baudrate = baudrate
         if serial_port:  # a console at 9600 baud is slow: give long outputs time
             command_timeout = max(command_timeout, SERIAL_COMMAND_TIMEOUT)
@@ -240,7 +244,7 @@ class AerohiveClient:
         options: dict[str, Any] = {
             "port": self._port,
             "username": self._username,
-            "known_hosts": None,
+            "known_hosts": self._known_hosts,
             "config": None,
             "agent_path": None,
             "kex_algs": KEX_ALGS,

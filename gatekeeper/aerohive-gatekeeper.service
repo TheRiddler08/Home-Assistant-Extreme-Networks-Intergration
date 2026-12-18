@@ -1,0 +1,49 @@
+[Unit]
+Description=Aerohive gatekeeper: checks what Home Assistant may run on network devices
+Documentation=https://github.com/TheRiddler08/Home-Assistant-Extreme-Networks-Intergration/tree/main/gatekeeper
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aerohive-gk
+Group=aerohive-gk
+ExecStart=/opt/aerohive-gatekeeper/venv/bin/python -I -m aerohive_gatekeeper serve
+# The device passwords: readable by root only on disk, handed to the service at start.
+LoadCredential=secrets.toml:/etc/aerohive-gatekeeper/secrets.toml
+LogsDirectory=aerohive-gatekeeper
+LogsDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Lock the service down: no privileges, a read-only system, nothing it doesn't need.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

@@ -45,6 +45,11 @@ from homeassistant.const import CONF_API_KEY, CONF_VERIFY_SSL
 from .const import (
     CONF_API_SECRET,
     CONF_DEVICE_TYPE,
+    CONF_GATEKEEPER_DEVICE,
+    CONF_GATEKEEPER_FINGERPRINT,
+    CONF_GATEKEEPER_TOKEN,
+    CONF_GATEKEEPER_URL,
+    DEVICE_TYPE_GATEKEEPER,
     DEVICE_TYPE_OPNSENSE,
     DEVICE_TYPE_UNIFI,
     CONF_SITE,
@@ -217,6 +222,15 @@ async def async_create_client(hass: HomeAssistant, data: dict[str, Any]) -> Aero
             data[CONF_API_SECRET],
             verify_ssl=data.get(CONF_VERIFY_SSL, False),
         )
+    if data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_GATEKEEPER:
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: PLC0415
+
+        from .gatekeeper_client import GatekeeperApi, GatekeeperClient  # noqa: PLC0415
+
+        api = GatekeeperApi(
+            async_get_clientsession(hass), data[CONF_GATEKEEPER_URL], data[CONF_GATEKEEPER_TOKEN], data[CONF_GATEKEEPER_FINGERPRINT]
+        )
+        return GatekeeperClient(api, data[CONF_GATEKEEPER_DEVICE], data.get(CONF_HOST, ""))  # type: ignore[return-value]
     if data.get(CONF_SERIAL_PORT):
         return AerohiveClient(
             data[CONF_SERIAL_PORT], 0, data[CONF_USERNAME], data.get(CONF_PASSWORD) or None,

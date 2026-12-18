@@ -19,8 +19,12 @@ then **Report a vulnerability**. Please don't open a public issue for security p
   it can be made read only, and the number of changes per hour is limited (60 by default), so
   a runaway automation or script can't keep reconfiguring it. See
   [Installation → Options](docs/installation.md#setup).
-- SSH host keys are not verified (`known_hosts=None`), which is common for LAN appliances.
-  Only use the integration on networks you trust.
+- For the strongest separation, put the [gatekeeper](gatekeeper/README.md) between Home
+  Assistant and the devices: it holds the device passwords, checks every command against what you
+  allowed for each device (everything else is refused), verifies device SSH keys and keeps an
+  audit log. Home Assistant then holds no device passwords.
+- Connected directly, SSH host keys are not verified (`known_hosts=None`), which is common for LAN
+  appliances. Only use the integration on networks you trust.
 - The devices only support legacy SSH algorithms (SHA-1 key exchange and MACs, CBC
   ciphers). Keep device management on a trusted network or management VLAN.
 

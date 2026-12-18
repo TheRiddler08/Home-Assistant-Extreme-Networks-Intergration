@@ -29,6 +29,8 @@ except ImportError:
 
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+if str(ROOT / "gatekeeper") not in sys.path:  # the gatekeeper's own package (aerohive_gatekeeper)
+    sys.path.insert(0, str(ROOT / "gatekeeper"))
 
 if not HAS_HA and "custom_components.aerohive_local" not in sys.modules:
     cc = types.ModuleType("custom_components")

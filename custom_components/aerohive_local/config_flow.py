@@ -36,6 +36,11 @@ from .const import (
     CONF_API_SECRET,
     CONF_DETAILED_STATS,
     CONF_DEVICE_TYPE,
+    CONF_GATEKEEPER_DEVICE,
+    CONF_GATEKEEPER_FINGERPRINT,
+    CONF_GATEKEEPER_TOKEN,
+    CONF_GATEKEEPER_URL,
+    DEVICE_TYPE_GATEKEEPER,
     DEVICE_TYPE_OPNSENSE,
     DEVICE_TYPE_UNIFI,
     CONF_SITE,
@@ -272,6 +277,8 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
         self._details: str | None = None
         self._unifi: dict[str, Any] = {}
         self._unifi_devices: dict[str, str] = {}
+        self._gatekeeper: dict[str, Any] = {}
+        self._gatekeeper_devices: dict[str, dict[str, Any]] = {}
 
     def _defaults(self, extra: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """Pre-fill the username (and port) from an existing entry."""
@@ -309,7 +316,7 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---------------------------------------------------------------- #
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="user", menu_options=["scan", "manual", "serial", "opnsense", "unifi"])
+        return self.async_show_menu(step_id="user", menu_options=["scan", "manual", "serial", "opnsense", "unifi", "gatekeeper"])
 
     async def async_step_opnsense(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """An OPNsense router, through its REST API (API key and secret)."""
@@ -471,6 +478,97 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
         import homeassistant.helpers.config_validation as cv  # noqa: PLC0415
 
         return vol.Schema({vol.Required("devices", default=list(self._unifi_devices)): cv.multi_select(self._unifi_devices)})
+
+    # ---------------------------------------------------------------- #
+    # Gatekeeper: a locked-down machine holds the device passwords
+    # ---------------------------------------------------------------- #
+
+    async def async_step_gatekeeper(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Reach devices through the gatekeeper: Home Assistant keeps only its address and token."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: PLC0415
+
+        from . import gatekeeper_client as gk  # noqa: PLC0415
+
+        errors: dict[str, str] = {}
+        values = dict(user_input or {})
+        if user_input is not None:
+            try:
+                url = gk.normalize_url(user_input[CONF_GATEKEEPER_URL])
+                gk.parse_fingerprint(user_input[CONF_GATEKEEPER_FINGERPRINT])
+            except ValueError:
+                errors["base"] = "gatekeeper_address"
+            else:
+                data = {
+                    CONF_GATEKEEPER_URL: url,
+                    CONF_GATEKEEPER_TOKEN: user_input[CONF_GATEKEEPER_TOKEN].strip(),
+                    CONF_GATEKEEPER_FINGERPRINT: user_input[CONF_GATEKEEPER_FINGERPRINT].strip(),
+                }
+                api = gk.GatekeeperApi(async_get_clientsession(self.hass), url, data[CONF_GATEKEEPER_TOKEN], data[CONF_GATEKEEPER_FINGERPRINT])
+                try:
+                    devices = await api.devices()
+                except gk.GatekeeperError:
+                    errors["base"] = "gatekeeper_certificate"
+                except AerohiveAuthError:
+                    errors["base"] = "invalid_auth"
+                except AerohiveError as err:
+                    _LOGGER.debug("Gatekeeper test failed: %s", err)
+                    errors["base"] = "cannot_connect"
+                else:
+                    configured = {
+                        e.data.get(CONF_GATEKEEPER_DEVICE)
+                        for e in self._async_current_entries(include_ignore=False)
+                        if e.data.get(CONF_GATEKEEPER_URL) == url
+                    }
+                    self._gatekeeper = data
+                    self._gatekeeper_devices = {d["id"]: d for d in devices if d["id"] not in configured}
+                    if not self._gatekeeper_devices:
+                        return self.async_abort(reason="no_gatekeeper_devices")
+                    return await self.async_step_gatekeeper_device()
+        return self.async_show_form(
+            step_id="gatekeeper",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_GATEKEEPER_URL, default=values.get(CONF_GATEKEEPER_URL, "")): str,
+                    vol.Required(CONF_GATEKEEPER_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+                    vol.Required(CONF_GATEKEEPER_FINGERPRINT, default=values.get(CONF_GATEKEEPER_FINGERPRINT, "")): str,
+                }
+            ),
+            errors=errors,
+        )
+
+    async def async_step_gatekeeper_device(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Which of the gatekeeper's devices this entry is."""
+        choices = {
+            dev_id: f"{d.get('name') or dev_id} ({d.get('host', '')})" for dev_id, d in self._gatekeeper_devices.items()
+        }
+        errors: dict[str, str] = {}
+        if user_input is not None and user_input.get(CONF_GATEKEEPER_DEVICE) in choices:
+            dev = self._gatekeeper_devices[user_input[CONF_GATEKEEPER_DEVICE]]
+            data = {
+                **self._gatekeeper,
+                CONF_DEVICE_TYPE: DEVICE_TYPE_GATEKEEPER,
+                CONF_GATEKEEPER_DEVICE: dev["id"],
+                CONF_HOST: str(dev.get("host") or dev["id"]),
+                CONF_USERNAME: "gatekeeper",
+                CONF_SCAN_INTERVAL: int(user_input.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)),
+            }
+            info = await self._validate(data, errors)
+            if info is not None:
+                await self.async_set_unique_id(info["mac"] or f"gatekeeper:{dev['id']}", raise_on_progress=False)
+                self._abort_if_unique_id_configured(updates={k: data[k] for k in (CONF_GATEKEEPER_URL, CONF_GATEKEEPER_TOKEN, CONF_GATEKEEPER_FINGERPRINT, CONF_GATEKEEPER_DEVICE)})
+                return self.async_create_entry(title=info["hostname"] or dev.get("name") or dev["id"], data=data)
+        return self.async_show_form(
+            step_id="gatekeeper_device",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_GATEKEEPER_DEVICE, default=next(iter(choices))): vol.In(choices),
+                    vol.Optional(CONF_SCAN_INTERVAL, default=DEFAULT_SCAN_INTERVAL): vol.All(
+                        vol.Coerce(int), vol.Range(min=MIN_SCAN_INTERVAL, max=MAX_SCAN_INTERVAL)
+                    ),
+                }
+            ),
+            errors=errors,
+        )
 
     async def async_step_manual(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -635,6 +733,14 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
             data = {**entry.data, **{k: v for k, v in user_input.items() if v}}
             if await self._validate(data, errors) is not None:
                 return self.async_update_reload_and_abort(entry, data=data)
+        if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_GATEKEEPER:
+            return self.async_show_form(
+                step_id="reauth_confirm",
+                data_schema=vol.Schema(
+                    {vol.Required(CONF_GATEKEEPER_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))}
+                ),
+                errors=errors,
+            )
         if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_OPNSENSE:
             return self.async_show_form(
                 step_id="reauth_confirm",
