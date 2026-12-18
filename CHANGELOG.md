@@ -3,7 +3,7 @@
 All notable changes are listed here. Versions follow [semantic versioning](https://semver.org/).
 GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
-## [Unreleased]
+## [0.31.0] - 2026-12-18
 
 ### Added
 - **Change limits for each device.** Two new options in a device's Configure dialog (admin
