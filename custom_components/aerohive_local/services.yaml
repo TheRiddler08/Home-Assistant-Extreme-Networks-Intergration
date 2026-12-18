@@ -355,3 +355,11 @@ unblock_client:
       example: "aa:bb:cc:dd:ee:01"
       selector:
         text:
+
+router_steps:
+  fields:
+    home_assistant_ip:
+      required: false
+      example: "10.10.10.20"
+      selector:
+        text:

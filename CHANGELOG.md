@@ -6,16 +6,26 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 ## [Unreleased]
 
 ### Added
-- **The gatekeeper: a locked-down machine between Home Assistant and the devices.** It holds the
-  device passwords and checks every command before passing it on: reads go through, each kind of
-  change (Wi-Fi, keys, ports, PoE, VLANs, DHCP, clients, restart) only where you allow it for that
-  device, and everything else is refused, such as logins, management addresses, routes, SSH and
-  firmware. It verifies device SSH keys, limits changes per hour, hides secrets in what it returns
-  and logs every request. Home Assistant reaches it over HTTPS with a token and a pinned
-  certificate, through the new **Through a gatekeeper** choice when adding a device, and keeps no
-  device passwords. An install script sets it up on Ubuntu Server 24.04 (for example a Proxmox VM)
-  with a firewall, automatic security updates and key-only SSH. For HiveOS, ExtremeXOS and SR
+- **The gatekeeper: a locked-down machine between Home Assistant and the devices,** built for the
+  case where someone takes over Home Assistant. It holds the device passwords and checks every
+  command before passing it on: reads go through, each kind of change (Wi-Fi, keys, switch ports,
+  PoE, VLANs, DHCP, clients, restart) only where you allow it for that device, matched against the
+  exact commands the integration builds, and on SR switches checked mode by mode. Firewall and NAT
+  rules, port forwards, VPNs, routes, logins, management addresses, SSH and firmware are always
+  refused. Limits Home Assistant can't change: requests per minute, requests at once, one at a time
+  per device, and changes per minute and per hour. Kinds of change you choose wait for your
+  approval on the gatekeeper over SSH. It sends notices to an alert device of your choice (HTTP or
+  UDP, text or JSON), logs every request, and has a read-only diagnostics page behind Caddy with a
+  login you manage over SSH. Home Assistant reaches it over plain HTTP on your network, only from
+  its own address, through the new **Through a gatekeeper** choice when adding a device, and keeps
+  no device passwords. An install script sets it up on Ubuntu Server 24.04 (for example a Proxmox
+  VM) with a firewall, automatic security updates and key-only SSH. For HiveOS, ExtremeXOS and SR
   switches for now. See [gatekeeper/README.md](gatekeeper/README.md).
+- **Router steps** action (admin only): Home Assistant writes the OPNsense part of the network
+  setup as a list and a file, which you run yourself on the gatekeeper with
+  `aerohive-gatekeeper opnsense-apply`; nothing in Home Assistant runs commands on OPNsense.
+- [docs/opnsense-lockdown.md](docs/opnsense-lockdown.md): steps that make OPNsense reachable for
+  admin, SSH and changes only from your own computer.
 
 ## [0.31.0] - 2026-12-18
 

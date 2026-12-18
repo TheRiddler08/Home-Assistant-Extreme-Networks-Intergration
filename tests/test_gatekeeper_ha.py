@@ -21,7 +21,7 @@ if HAS_HA:
 
     from custom_components.aerohive_local.const import CONF_DEVICE_TYPE, DOMAIN
 
-    from .gatekeeper_helpers import TOKEN, make_config, start_gatekeeper
+    from .gatekeeper_helpers import make_config, start_gatekeeper
     from .test_init import MAC, FakeClient, fake_client  # noqa: F401 - the fixture patches the backups folder
 
     @pytest.fixture(autouse=True)
@@ -32,35 +32,27 @@ if HAS_HA:
         pytest_socket.socket_allow_hosts(["127.0.0.1"])
 
     @pytest.fixture
-    async def gatekeeper(tmp_path) -> AsyncIterator[tuple[str, str, Any]]:
+    async def gatekeeper(tmp_path) -> AsyncIterator[tuple[str, Any]]:
         cfg = make_config(
             tmp_path,
             {"ap": {"name": "Living room AP", "host": "192.168.1.10", "username": "admin", "allow": ["wifi"]}},
         )
-        runner, url, fingerprint, gk = await start_gatekeeper(
+        runner, url, gk = await start_gatekeeper(
             tmp_path, cfg, lambda dev: FakeClient(dev.host, dev.port, dev.username, dev.password)
         )
-        yield url, fingerprint, gk
+        yield url, gk
         await runner.cleanup()
 
     async def test_add_a_device_through_the_gatekeeper(hass: HomeAssistant, gatekeeper) -> None:
-        url, fingerprint, gk = gatekeeper
+        url, gk = gatekeeper
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {"next_step_id": "gatekeeper"})
         assert result["step_id"] == "gatekeeper"
 
-        bad = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"gatekeeper_url": url, "gatekeeper_token": TOKEN, "gatekeeper_fingerprint": "AB" * 32}
-        )
-        assert bad["errors"] == {"base": "gatekeeper_certificate"}
-        bad = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"gatekeeper_url": url, "gatekeeper_token": "nope", "gatekeeper_fingerprint": fingerprint}
-        )
-        assert bad["errors"] == {"base": "invalid_auth"}
+        bad = await hass.config_entries.flow.async_configure(result["flow_id"], {"gatekeeper_url": "https://10.0.0.1"})
+        assert bad["errors"] == {"base": "gatekeeper_address"}
 
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {"gatekeeper_url": url, "gatekeeper_token": TOKEN, "gatekeeper_fingerprint": fingerprint}
-        )
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"gatekeeper_url": url})
         assert result["step_id"] == "gatekeeper_device"
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {"gatekeeper_device": "ap"})
         assert result["type"] is FlowResultType.CREATE_ENTRY, result

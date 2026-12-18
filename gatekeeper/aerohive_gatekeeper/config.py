@@ -11,8 +11,11 @@ config.toml::
     name = "BR100"
     host = "192.168.85.1"
     username = "admin"
-    allow = ["dhcp"]                       # kinds of change Home Assistant may make (default none)
+    dialect = "hiveos"                     # hiveos, exos or switch (required)
+    allow = ["dhcp", "clients"]            # kinds of change Home Assistant may make (default none)
+    approve = ["dhcp"]                     # ... of which these wait for your approval here
     max_changes_per_hour = 60
+    max_changes_per_minute = 20
 
 secrets.toml::
 
@@ -35,6 +38,13 @@ CONFIG_DIR = Path("/etc/aerohive-gatekeeper")
 DEFAULT_PORT = 8443
 DEFAULT_MAX_CHANGES_PER_HOUR = 300
 MAX_CHANGES_PER_HOUR_LIMIT = 1000
+DEFAULT_MAX_CHANGES_PER_MINUTE = 60
+DEFAULT_MAX_REQUESTS_PER_MINUTE = 600
+DEFAULT_MAX_IN_FLIGHT = 4
+DEFAULT_MAX_WAITING_APPROVALS = 3
+DEFAULT_APPROVAL_TIMEOUT = 300
+STATE_DIR = Path("/var/lib/aerohive-gatekeeper")
+APPROVALS_DIR = Path("/var/lib/aerohive-gatekeeper-approvals")
 DEVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 DIALECTS = (policy.DIALECT_HIVEOS, policy.DIALECT_EXOS, policy.DIALECT_SWITCH)
 
@@ -53,9 +63,11 @@ class DeviceConfig:
     allow: frozenset[str]
     max_changes_per_hour: int
     read_only: bool
-    dialect: str | None
+    dialect: str
     password: str | None = field(default=None, repr=False)
     key_file: str | None = None
+    approve: frozenset[str] = frozenset()
+    max_changes_per_minute: int = DEFAULT_MAX_CHANGES_PER_MINUTE
 
     def public(self) -> dict[str, Any]:
         """What Home Assistant may see: no username, password or key."""
@@ -63,9 +75,12 @@ class DeviceConfig:
             "id": self.id,
             "name": self.name,
             "host": self.host,
+            "dialect": self.dialect,
             "allow": sorted(self.allow),
+            "approve": sorted(self.approve),
             "read_only": self.read_only,
             "max_changes_per_hour": self.max_changes_per_hour,
+            "max_changes_per_minute": self.max_changes_per_minute,
         }
 
 
@@ -74,17 +89,34 @@ class ServerConfig:
     listen: str
     port: int
     allowed_clients: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]
-    cert_file: Path
-    key_file: Path
-    token_file: Path
     known_hosts: Path
     audit_log: Path | None
+    max_requests_per_minute: int = DEFAULT_MAX_REQUESTS_PER_MINUTE
+    max_in_flight: int = DEFAULT_MAX_IN_FLIGHT
+    pending_dir: Path = STATE_DIR / "pending"
+    approvals_dir: Path = APPROVALS_DIR
+    approval_timeout: int = DEFAULT_APPROVAL_TIMEOUT
+    max_waiting_approvals: int = DEFAULT_MAX_WAITING_APPROVALS
+    web_listen: str = "127.0.0.1"  # the diagnostics page, reached only through Caddy
+    web_port: int = 8081
+
+
+ALERT_EVENTS = ("refused", "approval", "changes", "restarts", "reads", "blocked")
+DEFAULT_ALERT_EVENTS = ("refused", "approval", "changes", "restarts", "blocked")
+
+
+@dataclass(frozen=True)
+class AlertConfig:
+    url: str | None = None  # where to send each notice (the alert device), http:// or https://
+    format: str = "text"  # text: a short message as the body; json: the details as JSON
+    events: frozenset[str] = frozenset(DEFAULT_ALERT_EVENTS)
 
 
 @dataclass(frozen=True)
 class Config:
     server: ServerConfig
     devices: dict[str, DeviceConfig]
+    alerts: AlertConfig = AlertConfig()
 
 
 def _expect(table: dict[str, Any], known: set[str], where: str) -> None:
@@ -106,9 +138,14 @@ def _str(value: Any, where: str) -> str:
 
 
 def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFIG_DIR) -> Config:
-    _expect(raw, {"server", "devices"}, "config.toml")
+    _expect(raw, {"server", "devices", "alerts"}, "config.toml")
     srv = raw.get("server", {})
-    _expect(srv, {"listen", "port", "allowed_clients", "cert_file", "key_file", "token_file", "known_hosts", "audit_log"}, "[server]")
+    _expect(
+        srv,
+        {"listen", "port", "allowed_clients", "known_hosts", "audit_log", "max_requests_per_minute", "max_in_flight",
+         "pending_dir", "approvals_dir", "approval_timeout", "max_waiting_approvals", "web_listen", "web_port"},
+        "[server]",
+    )  # fmt: skip
     clients_raw = srv.get("allowed_clients")
     if not isinstance(clients_raw, list) or not clients_raw:
         raise ConfigError("[server] allowed_clients must list Home Assistant's address, e.g. [\"10.10.10.20\"]")
@@ -121,12 +158,18 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         listen=_str(srv.get("listen", "0.0.0.0"), "[server] listen"),
         port=_int(srv.get("port", DEFAULT_PORT), "[server] port", 1, 65535),
         allowed_clients=clients,
-        cert_file=Path(srv.get("cert_file", config_dir / "tls" / "cert.pem")),
-        key_file=Path(srv.get("key_file", config_dir / "tls" / "key.pem")),
-        token_file=Path(srv.get("token_file", config_dir / "token.sha256")),
         known_hosts=Path(srv.get("known_hosts", config_dir / "known_hosts")),
         audit_log=Path(audit) if audit else None,
+        max_requests_per_minute=_int(srv.get("max_requests_per_minute", DEFAULT_MAX_REQUESTS_PER_MINUTE), "[server] max_requests_per_minute", 1, 6000),
+        max_in_flight=_int(srv.get("max_in_flight", DEFAULT_MAX_IN_FLIGHT), "[server] max_in_flight", 1, 32),
+        pending_dir=Path(srv.get("pending_dir", STATE_DIR / "pending")),
+        approvals_dir=Path(srv.get("approvals_dir", APPROVALS_DIR)),
+        approval_timeout=_int(srv.get("approval_timeout", DEFAULT_APPROVAL_TIMEOUT), "[server] approval_timeout", 30, 300),
+        max_waiting_approvals=_int(srv.get("max_waiting_approvals", DEFAULT_MAX_WAITING_APPROVALS), "[server] max_waiting_approvals", 1, 10),
+        web_listen=_str(srv.get("web_listen", "127.0.0.1"), "[server] web_listen"),
+        web_port=_int(srv.get("web_port", 8081), "[server] web_port", 1, 65535),
     )
+    alerts = _alerts(raw.get("alerts") or {})
 
     devices: dict[str, DeviceConfig] = {}
     dev_secrets = secrets.get("devices", {})
@@ -138,13 +181,22 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
             raise ConfigError(f"{where}: a device id is lower-case letters, digits, - and _ (at most 32)")
         if not isinstance(table, dict):
             raise ConfigError(f"{where} must be a table")
-        _expect(table, {"name", "host", "port", "username", "allow", "max_changes_per_hour", "read_only", "dialect"}, where)
+        _expect(
+            table,
+            {"name", "host", "port", "username", "allow", "approve", "max_changes_per_hour", "max_changes_per_minute", "read_only", "dialect"},
+            where,
+        )
         allow = table.get("allow", [])
         if not isinstance(allow, list) or any(a not in policy.CATEGORIES for a in allow):
             raise ConfigError(f"{where} allow may only list: {', '.join(policy.CATEGORIES)}")
+        approve = table.get("approve", [])
+        if not isinstance(approve, list) or any(a not in allow for a in approve):
+            raise ConfigError(f"{where} approve may only list kinds that allow lists too")
+        # The device's kind of CLI is fixed here, so Home Assistant can't claim another one whose
+        # rules happen to let a command through.
         dialect = table.get("dialect")
-        if dialect is not None and dialect not in DIALECTS:
-            raise ConfigError(f"{where} dialect must be one of {', '.join(DIALECTS)}")
+        if dialect not in DIALECTS:
+            raise ConfigError(f"{where} dialect is required: one of {', '.join(DIALECTS)}")
         read_only = table.get("read_only", False)
         if not isinstance(read_only, bool):
             raise ConfigError(f"{where} read_only must be true or false")
@@ -168,13 +220,33 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
             ),
             read_only=read_only,
             dialect=dialect,
+            approve=frozenset(approve),
+            max_changes_per_minute=_int(
+                table.get("max_changes_per_minute", DEFAULT_MAX_CHANGES_PER_MINUTE), f"{where} max_changes_per_minute", 0, MAX_CHANGES_PER_HOUR_LIMIT
+            ),
             password=_str(password, f"secrets.toml {where} password") if password else None,
             key_file=_str(key_file, f"secrets.toml {where} key_file") if key_file else None,
         )
     for dev_id in dev_secrets:
         if dev_id not in devices:
             raise ConfigError(f"secrets.toml has [devices.{dev_id}] but config.toml doesn't")
-    return Config(server, devices)
+    return Config(server, devices, alerts)
+
+
+def _alerts(table: Any) -> AlertConfig:
+    if not isinstance(table, dict):
+        raise ConfigError("[alerts] must be a table")
+    _expect(table, {"url", "format", "events"}, "[alerts]")
+    url = table.get("url")
+    if url is not None and (not isinstance(url, str) or not re.match(r"^(?:https?|udp)://[^\s/@]+(/\S*)?$", url)):
+        raise ConfigError("[alerts] url must be an http://, https:// or udp:// address, e.g. http://10.10.10.50:8080/alert")
+    fmt = table.get("format", "text")
+    if fmt not in ("text", "json"):
+        raise ConfigError("[alerts] format must be text or json")
+    events = table.get("events", list(DEFAULT_ALERT_EVENTS))
+    if not isinstance(events, list) or any(e not in ALERT_EVENTS for e in events):
+        raise ConfigError(f"[alerts] events may only list: {', '.join(ALERT_EVENTS)}")
+    return AlertConfig(url=url, format=fmt, events=frozenset(events))
 
 
 def load(config_path: Path, secrets_path: Path) -> Config:

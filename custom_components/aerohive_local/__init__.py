@@ -46,8 +46,6 @@ from .const import (
     CONF_API_SECRET,
     CONF_DEVICE_TYPE,
     CONF_GATEKEEPER_DEVICE,
-    CONF_GATEKEEPER_FINGERPRINT,
-    CONF_GATEKEEPER_TOKEN,
     CONF_GATEKEEPER_URL,
     DEVICE_TYPE_GATEKEEPER,
     DEVICE_TYPE_OPNSENSE,
@@ -227,9 +225,7 @@ async def async_create_client(hass: HomeAssistant, data: dict[str, Any]) -> Aero
 
         from .gatekeeper_client import GatekeeperApi, GatekeeperClient  # noqa: PLC0415
 
-        api = GatekeeperApi(
-            async_get_clientsession(hass), data[CONF_GATEKEEPER_URL], data[CONF_GATEKEEPER_TOKEN], data[CONF_GATEKEEPER_FINGERPRINT]
-        )
+        api = GatekeeperApi(async_get_clientsession(hass), data[CONF_GATEKEEPER_URL])
         return GatekeeperClient(api, data[CONF_GATEKEEPER_DEVICE], data.get(CONF_HOST, ""))  # type: ignore[return-value]
     if data.get(CONF_SERIAL_PORT):
         return AerohiveClient(
@@ -246,6 +242,15 @@ async def async_create_client(hass: HomeAssistant, data: dict[str, Any]) -> Aero
         data.get(CONF_PASSWORD) or None,
         client_key=key,
     )
+
+
+def _ip_address(value: str) -> str:
+    import ipaddress  # noqa: PLC0415
+
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError as err:
+        raise vol.Invalid("not an IP address") from err
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
@@ -490,6 +495,31 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         ),
     )
     hass.services.async_register(DOMAIN, "unblock_client", unblock_client, vol.Schema({vol.Required("mac"): cv.string}))
+
+    async def router_steps(call: ServiceCall) -> ServiceResponse:
+        """The router's part of the network setup, for its owner to apply by hand (nothing is sent to it)."""
+        await require_admin(call)
+        from . import netplan, opnsense_setup  # noqa: PLC0415
+
+        plan = plan_mod.get_plan(hass).plan
+        portal = None
+        onboarding = netplan.onboarding_network(plan)
+        if onboarding is not None and call.data.get("home_assistant_ip"):
+            portal = (onboarding["id"], str(call.data["home_assistant_ip"]))
+        export = opnsense_setup.export_steps(plan, portal)
+        return {
+            "steps": opnsense_setup.describe(plan),
+            "file": export,
+            "how": "Save 'file' as plan.json on the gatekeeper, then run: sudo aerohive-gatekeeper opnsense-apply plan.json --router https://ROUTER",
+        }
+
+    hass.services.async_register(
+        DOMAIN,
+        "router_steps",
+        router_steps,
+        vol.Schema({vol.Optional("home_assistant_ip"): vol.All(cv.string, _ip_address)}),
+        supports_response=SupportsResponse.ONLY,
+    )
 
     prefs = await _prefs_store(hass).async_load() or {}
     hass.data[OVERVIEW_REMOVED] = bool(prefs.get("overview_removed"))

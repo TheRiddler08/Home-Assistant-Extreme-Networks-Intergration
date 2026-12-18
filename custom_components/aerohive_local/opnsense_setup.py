@@ -212,6 +212,24 @@ def describe(plan: dict[str, Any], trunks: list[str] | None = None) -> list[str]
     return lines
 
 
+EXPORT_FORMAT = "aerohive-router-steps/1"
+_EXPORT_NETWORK_KEYS = ("id", "name", "vlan", "subnet", "dhcp", "dhcp_start", "dhcp_limit", "lease", "internet", "router_access", "reach", "ipv6")
+
+
+def export_steps(plan: dict[str, Any], portal_target: tuple[str, str] | None = None) -> dict[str, Any]:
+    """What the owner needs to apply the router part by hand (``aerohive-gatekeeper opnsense-apply``).
+
+    Only what the router steps use: the networks' numbers and rules and the router's trunk port. No
+    Wi-Fi keys, no device passwords, no port forwards.
+    """
+    return {
+        "format": EXPORT_FORMAT,
+        "networks": [{k: net[k] for k in _EXPORT_NETWORK_KEYS if k in net} for net in plan.get("networks", [])],
+        "devices": {"router_trunks": list((plan.get("devices") or {}).get("router_trunks") or [])},
+        "portal": list(portal_target) if portal_target else None,
+    }
+
+
 # --------------------------------------------------------------------------
 # Applying
 # --------------------------------------------------------------------------

@@ -463,3 +463,16 @@ def test_portal_is_allowed_before_the_private_block() -> None:
     router = FakeOPNsense()
     run(s.async_apply(router, _plan(), None, portal_target=("guest", "192.168.85.12")))
     assert any(r.get("description", "").endswith("onboarding portal") and r["destination_net"] == "192.168.85.12" for r in router.rules.values())
+
+
+def test_exported_router_steps_hold_no_secrets_and_describe_the_same() -> None:
+    import json
+
+    plan = _plan(trunks=["vtnet1"])
+    for net in plan["networks"]:
+        net["psk"] = "WifiSecret123"
+    exported = s.export_steps(plan, ("10.10.10.20", "8123"))
+    text = json.dumps(exported)
+    assert exported["format"] == s.EXPORT_FORMAT and "WifiSecret123" not in text and "psk" not in text
+    assert exported["portal"] == ["10.10.10.20", "8123"]
+    assert s.describe(json.loads(text), exported["devices"]["router_trunks"]) == s.describe(plan, plan["devices"].get("router_trunks"))

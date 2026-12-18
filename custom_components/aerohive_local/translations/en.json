@@ -69,7 +69,7 @@
           "password": "Password",
           "api_key": "API key",
           "api_secret": "API secret",
-          "gatekeeper_token": "Gatekeeper token"
+          "gatekeeper_url": "Gatekeeper address"
         }
       },
       "opnsense": {
@@ -131,16 +131,12 @@
       },
       "gatekeeper": {
         "title": "Gatekeeper",
-        "description": "The gatekeeper is a separate, locked-down machine that holds your devices' passwords and checks every command Home Assistant asks it to run. On the gatekeeper, `aerohive-gatekeeper token` makes the token and `aerohive-gatekeeper fingerprint` shows the fingerprint.",
+        "description": "The gatekeeper is a separate, locked-down machine that holds your devices' passwords and checks every command Home Assistant asks it to run. It only answers Home Assistant's own address, so nothing else is needed here.",
         "data": {
-          "gatekeeper_url": "Gatekeeper address",
-          "gatekeeper_token": "Token",
-          "gatekeeper_fingerprint": "Certificate fingerprint"
+          "gatekeeper_url": "Gatekeeper address"
         },
         "data_description": {
-          "gatekeeper_url": "e.g. https://10.10.10.30:8443",
-          "gatekeeper_token": "Shown once when it was made on the gatekeeper",
-          "gatekeeper_fingerprint": "64 hexadecimal digits, as the gatekeeper prints them (colons are fine). Home Assistant only talks to a gatekeeper with this certificate."
+          "gatekeeper_url": "e.g. http://10.10.10.30:8443"
         }
       },
       "gatekeeper_device": {
@@ -160,8 +156,8 @@
       "unknown": "Unexpected error, see the log.",
       "no_devices_found": "No devices found by the network scan. Enter the IP address manually.",
       "no_device_chosen": "Choose at least one device",
-      "gatekeeper_address": "Check the address (https://host:port) and the fingerprint (64 hexadecimal digits)",
-      "gatekeeper_certificate": "The gatekeeper's certificate doesn't match this fingerprint"
+      "gatekeeper_address": "Check the address (http://host:port)",
+      "gatekeeper_forbidden": "The gatekeeper doesn't accept requests from Home Assistant's address: add it to allowed_clients in the gatekeeper's config.toml"
     },
     "abort": {
       "already_configured": "This device is already configured.",
@@ -823,6 +819,16 @@
         "confirm": {
           "name": "Confirm",
           "description": "Must be on to shut down."
+        }
+      }
+    },
+    "router_steps": {
+      "name": "Router steps",
+      "description": "The router's part of the network setup (VLANs, addresses, DHCP, firewall rules) for you to apply yourself with the gatekeeper's opnsense-apply command. Nothing is sent to the router, and Wi-Fi keys and passwords are left out.",
+      "fields": {
+        "home_assistant_ip": {
+          "name": "Home Assistant's address",
+          "description": "Only needed for the onboarding page: where the router sends new devices' web requests."
         }
       }
     }

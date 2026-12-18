@@ -37,8 +37,6 @@ from .const import (
     CONF_DETAILED_STATS,
     CONF_DEVICE_TYPE,
     CONF_GATEKEEPER_DEVICE,
-    CONF_GATEKEEPER_FINGERPRINT,
-    CONF_GATEKEEPER_TOKEN,
     CONF_GATEKEEPER_URL,
     DEVICE_TYPE_GATEKEEPER,
     DEVICE_TYPE_OPNSENSE,
@@ -484,7 +482,7 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---------------------------------------------------------------- #
 
     async def async_step_gatekeeper(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        """Reach devices through the gatekeeper: Home Assistant keeps only its address and token."""
+        """Reach devices through the gatekeeper: Home Assistant keeps only its address."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession  # noqa: PLC0415
 
         from . import gatekeeper_client as gk  # noqa: PLC0415
@@ -494,22 +492,15 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             try:
                 url = gk.normalize_url(user_input[CONF_GATEKEEPER_URL])
-                gk.parse_fingerprint(user_input[CONF_GATEKEEPER_FINGERPRINT])
             except ValueError:
                 errors["base"] = "gatekeeper_address"
             else:
-                data = {
-                    CONF_GATEKEEPER_URL: url,
-                    CONF_GATEKEEPER_TOKEN: user_input[CONF_GATEKEEPER_TOKEN].strip(),
-                    CONF_GATEKEEPER_FINGERPRINT: user_input[CONF_GATEKEEPER_FINGERPRINT].strip(),
-                }
-                api = gk.GatekeeperApi(async_get_clientsession(self.hass), url, data[CONF_GATEKEEPER_TOKEN], data[CONF_GATEKEEPER_FINGERPRINT])
+                data = {CONF_GATEKEEPER_URL: url}
+                api = gk.GatekeeperApi(async_get_clientsession(self.hass), url)
                 try:
                     devices = await api.devices()
-                except gk.GatekeeperError:
-                    errors["base"] = "gatekeeper_certificate"
                 except AerohiveAuthError:
-                    errors["base"] = "invalid_auth"
+                    errors["base"] = "gatekeeper_forbidden"
                 except AerohiveError as err:
                     _LOGGER.debug("Gatekeeper test failed: %s", err)
                     errors["base"] = "cannot_connect"
@@ -529,8 +520,6 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_GATEKEEPER_URL, default=values.get(CONF_GATEKEEPER_URL, "")): str,
-                    vol.Required(CONF_GATEKEEPER_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
-                    vol.Required(CONF_GATEKEEPER_FINGERPRINT, default=values.get(CONF_GATEKEEPER_FINGERPRINT, "")): str,
                 }
             ),
             errors=errors,
@@ -555,7 +544,7 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
             info = await self._validate(data, errors)
             if info is not None:
                 await self.async_set_unique_id(info["mac"] or f"gatekeeper:{dev['id']}", raise_on_progress=False)
-                self._abort_if_unique_id_configured(updates={k: data[k] for k in (CONF_GATEKEEPER_URL, CONF_GATEKEEPER_TOKEN, CONF_GATEKEEPER_FINGERPRINT, CONF_GATEKEEPER_DEVICE)})
+                self._abort_if_unique_id_configured(updates={k: data[k] for k in (CONF_GATEKEEPER_URL, CONF_GATEKEEPER_DEVICE)})
                 return self.async_create_entry(title=info["hostname"] or dev.get("name") or dev["id"], data=data)
         return self.async_show_form(
             step_id="gatekeeper_device",
@@ -731,14 +720,19 @@ class AerohiveConfigFlow(ConfigFlow, domain=DOMAIN):
         entry = self._get_reauth_entry()
         if user_input is not None:
             data = {**entry.data, **{k: v for k, v in user_input.items() if v}}
-            if await self._validate(data, errors) is not None:
+            if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_GATEKEEPER:
+                from . import gatekeeper_client as gk  # noqa: PLC0415
+
+                try:
+                    data[CONF_GATEKEEPER_URL] = gk.normalize_url(data[CONF_GATEKEEPER_URL])
+                except ValueError:
+                    errors["base"] = "gatekeeper_address"
+            if not errors and await self._validate(data, errors) is not None:
                 return self.async_update_reload_and_abort(entry, data=data)
         if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_GATEKEEPER:
             return self.async_show_form(
                 step_id="reauth_confirm",
-                data_schema=vol.Schema(
-                    {vol.Required(CONF_GATEKEEPER_TOKEN): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))}
-                ),
+                data_schema=vol.Schema({vol.Required(CONF_GATEKEEPER_URL, default=entry.data.get(CONF_GATEKEEPER_URL, "")): str}),
                 errors=errors,
             )
         if entry.data.get(CONF_DEVICE_TYPE) == DEVICE_TYPE_OPNSENSE:

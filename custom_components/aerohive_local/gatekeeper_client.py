@@ -1,9 +1,10 @@
 """Talk to a device through the gatekeeper instead of logging in to it.
 
 The gatekeeper is a separate, locked-down machine that holds the device passwords and checks every
-command against what its owner allowed. Home Assistant keeps only the gatekeeper's address, its
-token and the fingerprint of its TLS certificate. :class:`GatekeeperClient` offers the same methods
-as :class:`~.client.AerohiveClient`, so the rest of the integration doesn't change.
+command against what its owner allowed. Home Assistant keeps only the gatekeeper's address: the
+link is plain HTTP on the local network, which the gatekeeper accepts only from Home Assistant's
+address. :class:`GatekeeperClient` offers the same methods as :class:`~.client.AerohiveClient`,
+so the rest of the integration doesn't change.
 """
 
 from __future__ import annotations
@@ -23,51 +24,39 @@ from .client import (
 from .commands import DIALECT_HIVEOS
 
 DEFAULT_GATEKEEPER_PORT = 8443
-REQUEST_TIMEOUT = 330  # a little longer than the gatekeeper's longest command timeout
-_FINGERPRINT_RE = re.compile(r"^[0-9A-Fa-f]{64}$")
+# Long enough for a change that waits for the owner's approval (at most 5 minutes) and then runs.
+REQUEST_TIMEOUT = 660
 
 
 class GatekeeperError(AerohiveError):
-    """The gatekeeper couldn't be used (address, token or certificate)."""
-
-
-def parse_fingerprint(text: str) -> bytes:
-    """'AB:CD:...' (as `aerohive-gatekeeper fingerprint` prints it) -> 32 bytes."""
-    cleaned = re.sub(r"[\s:]", "", text or "")
-    if not _FINGERPRINT_RE.match(cleaned):
-        raise ValueError("the fingerprint is 64 hexadecimal digits (pairs may be separated by colons)")
-    return bytes.fromhex(cleaned)
+    """The gatekeeper couldn't be used."""
 
 
 def normalize_url(url: str) -> str:
     url = (url or "").strip().rstrip("/")
-    if not url.startswith("https://"):
+    if not url.startswith("http://"):
         if "://" in url:
-            raise ValueError("the gatekeeper is reached over https only")
-        url = f"https://{url}"
-    host = url[len("https://") :]
-    if not host or "/" in host or "?" in host or "@" in host:
-        raise ValueError("give the gatekeeper's address as https://host:port")
+            raise ValueError("give the gatekeeper's address as http://host:port")
+        url = f"http://{url}"
+    host = url[len("http://") :]
+    if not host or "/" in host or "?" in host or "@" in host or "#" in host:
+        raise ValueError("give the gatekeeper's address as http://host:port")
     if not re.search(r":\d+$", host.rsplit("]", 1)[-1]):
         url = f"{url}:{DEFAULT_GATEKEEPER_PORT}"
     return url
 
 
 class GatekeeperApi:
-    """The gatekeeper's HTTPS API, with its certificate pinned."""
+    """The gatekeeper's API on the local network."""
 
-    def __init__(self, session: aiohttp.ClientSession, url: str, token: str, fingerprint: str) -> None:
+    def __init__(self, session: aiohttp.ClientSession, url: str) -> None:
         self._session = session
         self._url = normalize_url(url)
-        self._token = token
-        self._ssl = aiohttp.Fingerprint(parse_fingerprint(fingerprint))
 
     async def request(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             async with self._session.request(
-                method, f"{self._url}{path}", json=body, ssl=self._ssl,
-                headers={"Authorization": f"Bearer {self._token}"},
-                timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT),
+                method, f"{self._url}{path}", json=body, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT), allow_redirects=False,
             ) as resp:  # fmt: skip
                 try:
                     data = await resp.json(content_type=None)
@@ -78,8 +67,6 @@ class GatekeeperApi:
                 if resp.status == 200:
                     return data
                 _raise(resp.status, data)
-        except aiohttp.ServerFingerprintMismatch as err:
-            raise GatekeeperError("the gatekeeper's certificate doesn't match the saved fingerprint") from err
         except (aiohttp.ClientError, TimeoutError) as err:
             raise AerohiveConnectionError(f"Cannot reach the gatekeeper: {err}") from err
         raise AerohiveError("unreachable")  # pragma: no cover
@@ -93,13 +80,13 @@ def _raise(status: int, data: dict[str, Any]) -> None:
     kind = data.get("error", "")
     message = str(data.get("message") or f"the gatekeeper answered {status}")
     command = str(data.get("command") or "")
-    if status == 401 or kind in ("unauthorized", "forbidden", "locked"):
+    if kind == "forbidden":
         raise AerohiveAuthError(f"The gatekeeper refused Home Assistant: {message}")
     if kind == "device_auth":
         raise AerohiveAuthError(message)
     if kind == "connection":
         raise AerohiveConnectionError(message)
-    if kind in ("refused", "limit"):
+    if kind in ("refused", "limit", "busy"):
         raise AerohiveCommandError(command or kind, f"the gatekeeper refused it: {message}")
     if kind == "command":
         raise AerohiveCommandError(command, message)

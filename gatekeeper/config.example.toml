@@ -1,45 +1,103 @@
 # Aerohive gatekeeper settings. No passwords here: they go in secrets.toml (root only).
-# After a change: aerohive-gatekeeper check && systemctl restart aerohive-gatekeeper
+# Only root can change this file, and Home Assistant has no way to change it or reach this
+# machine's SSH. After a change: sudo aerohive-gatekeeper check && sudo systemctl restart aerohive-gatekeeper
 
 [server]
 listen = "0.0.0.0"
 port = 8443
-# Only these addresses may use the gatekeeper: Home Assistant's.
+# Only these addresses may use the gatekeeper: Home Assistant's. The firewall allows the same.
+# The link from Home Assistant is plain HTTP on your own network: no token and no encryption.
 allowed_clients = ["HA_ADDRESS"]
 audit_log = "/var/log/aerohive-gatekeeper/audit.jsonl"
 
+# Limits Home Assistant can't change:
+max_requests_per_minute = 600   # all requests together, reads included
+max_in_flight = 4               # requests handled at the same time; one at a time per device
+approval_timeout = 300          # seconds a change waits for your approval before it's refused
+max_waiting_approvals = 3       # changes that may wait for approval at the same time
+
+# The diagnostics page. The service serves it only on this machine; Caddy puts it on the
+# address the installer chose (--web-ip), behind a user name and password that you manage
+# over SSH with: sudo aerohive-gatekeeper web-user <name>
+web_listen = "127.0.0.1"
+web_port = 8081
+
+# Alerts: the gatekeeper sends a short notice to one address on your network, for example a
+# device that texts you. Leave url out to send none.
+#
+#   url     http://ADDRESS:PORT/PATH or https://...  sends an HTTP POST
+#           udp://ADDRESS:PORT                        sends one UDP packet
+#   format  "text": one line, then up to 5 lines that start with "> " and a command:
+#                 Gatekeeper changes on Summit X450e: 2 changes passed on
+#                 > disable port 3
+#                 > save configuration
+#           "json": {"source": "aerohive-gatekeeper", "event": "changes",
+#                    "time": "2026-12-18T16:40:00+0000", "device": "summit",
+#                    "device_name": "Summit X450e", "message": "2 changes passed on",
+#                    "commands": ["disable port 3", "save configuration"], "approval": null}
+#           POST sends it as the body (text/plain or application/json) with a Title header.
+#   events  which notices to send:
+#           refused    a command was refused
+#           approval   a change waits for your approval ("approval" holds its id in json)
+#           changes    changes were passed on
+#           restarts   a device restart was passed on
+#           reads      reads were passed on (many; off unless listed)
+#           blocked    something other than Home Assistant tried to use the gatekeeper
+# Repeats of the same refused or blocked notice are sent at most once a minute. Passwords
+# never appear in a notice.
+#[alerts]
+#url = "http://10.10.10.50:8080/alert"
+#format = "text"
+#events = ["refused", "approval", "changes", "restarts", "blocked"]
+
 # One table per device. The id (after "devices.") is what Home Assistant picks when you add it.
+#
+# dialect is the kind of CLI the device has, and it's required: "hiveos" (Aerohive access
+# points and the BR100), "exos" (ExtremeXOS switches) or "switch" (SR switches). Home
+# Assistant can't change it.
 #
 # allow lists the kinds of change Home Assistant may make. Leave it empty and the device is
 # read only: Home Assistant can watch it but change nothing. The kinds are:
-#   wifi     SSIDs: create, delete, hide, client limit, which radios
-#   keys     Wi-Fi passwords and per-device keys (private PSK users)
-#   ports    turn Ethernet ports on and off, speed, duplex, port names
-#   poe      PoE power on, off and power-cycle
-#   vlans    create and delete VLANs, put ports in VLANs
-#   dhcp     turn the BR100's DHCP server off (it can't turn one on)
-#   clients  disconnect a Wi-Fi client
-#   restart  reboot the device
+#   wifi          SSIDs: create, delete, hide, client limit, which radios
+#   keys          Wi-Fi passwords and per-device keys (private PSK users)
+#   switch_ports  turn Ethernet ports on and off, speed, duplex, port names
+#   poe           PoE power on, off and power-cycle
+#   vlans         create and delete VLANs, put ports in VLANs
+#   dhcp          turn the BR100's DHCP server off (it can't turn one on)
+#   clients       disconnect a Wi-Fi client
+#   restart       reboot the device
 # Saving the configuration is allowed whenever any change is.
-# Commands outside these kinds are always refused: logins and accounts, management addresses,
-# routes, SSH, SNMP and time settings, firmware, resets and restoring whole configurations.
+#
+# approve lists kinds (from allow) that also wait for your yes. You give it over SSH on this
+# machine: sudo aerohive-gatekeeper pending, then sudo aerohive-gatekeeper approve <id>.
+#
+# Always refused, whatever these settings say: logins and accounts, management addresses,
+# routes, firewall and NAT rules, port forwards, VPNs, SSH, SNMP and time settings, firmware,
+# resets and restoring whole configurations. A name (for example an SSID) that contains one of
+# those words, such as "nat" or "vpn", has to be written in quotes or it's refused too.
 
 #[devices.br100]
 #name = "BR100"
 #host = "192.168.85.1"
 #username = "admin"
+#dialect = "hiveos"
 #allow = ["dhcp"]
+#approve = ["dhcp"]
 #max_changes_per_hour = 30
+#max_changes_per_minute = 10
 
 #[devices.summit]
 #name = "Summit X450e"
 #host = "10.10.10.3"
 #username = "admin"
-#allow = ["ports", "poe"]
+#dialect = "exos"
+#allow = ["switch_ports", "poe", "restart"]
+#approve = ["restart"]
 #max_changes_per_hour = 60
 
 #[devices.ap1]
 #name = "Living room AP"
 #host = "10.10.10.4"
 #username = "admin"
+#dialect = "hiveos"
 #allow = []                 # read only

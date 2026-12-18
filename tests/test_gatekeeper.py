@@ -1,7 +1,8 @@
-"""The gatekeeper: its command checks, its settings, its HTTPS service and Home Assistant's side."""
+"""The gatekeeper: its command checks, its settings, its service and Home Assistant's side."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -18,12 +19,10 @@ from custom_components.aerohive_local.client import (
 from custom_components.aerohive_local.gatekeeper_client import (
     GatekeeperApi,
     GatekeeperClient,
-    GatekeeperError,
     normalize_url,
-    parse_fingerprint,
 )
 
-from .gatekeeper_helpers import TOKEN, make_config, start_gatekeeper
+from .gatekeeper_helpers import free_port, make_config, start_gatekeeper
 
 ALL = set(policy.CATEGORIES)
 
@@ -42,19 +41,19 @@ SENT = {
         ("user-profile hn50 qos-policy def-user-qos vlan-id 50 attribute 50", "wifi"),
         ("ssid home user-group hn-home", "keys"), ("user tv group hn-home", "keys"), ("user tv password Abc123xyz", "keys"),
         ("no user tv", "keys"), ("user-group hn-home user-attribute 30", "keys"), ("no user-group hn-home", "keys"),
-        ("interface eth1 speed 100", "ports"), ("interface eth1 duplex full", "ports"), ("interface eth1/2 shutdown", "ports"),
-        ("no interface eth1/2 shutdown", "ports"), ("interface eth1 pse shutdown", "poe"), ("no interface eth2 pse shutdown", "poe"),
+        ("interface eth1 speed 100", "switch_ports"), ("interface eth1 duplex full", "switch_ports"), ("interface eth1/2 shutdown", "switch_ports"),
+        ("no interface eth1/2 shutdown", "switch_ports"), ("interface eth1 pse shutdown", "poe"), ("no interface eth2 pse shutdown", "poe"),
         ("no interface mgt0.1 dhcp-server enable", "dhcp"), ("clear auth station mac 0011:2233:4455", "clients"),
     ],
     policy.DIALECT_EXOS: [
-        ("disable ports 4", "ports"), ("enable ports 1-3,5", "ports"), ("configure ports 1 auto off speed 100 duplex full", "ports"),
-        ("configure ports 2 auto on", "ports"), ("configure ports 4 display-string cam-1", "ports"),
-        ("unconfigure ports 4 display-string", "ports"), ("reset inline-power ports 7", "poe"), ("disable inline-power ports 7", "poe"),
+        ("disable ports 4", "switch_ports"), ("enable ports 1-3,5", "switch_ports"), ("configure ports 1 auto off speed 100 duplex full", "switch_ports"),
+        ("configure ports 2 auto on", "switch_ports"), ("configure ports 4 display-string cam-1", "switch_ports"),
+        ("unconfigure ports 4 display-string", "switch_ports"), ("reset inline-power ports 7", "poe"), ("disable inline-power ports 7", "poe"),
         ("create vlan iot", "vlans"), ("delete vlan iot", "vlans"), ("configure vlan iot tag 30", "vlans"),
         ("configure vlan iot add ports 5 tagged", "vlans"), ("configure vlan Default delete ports 5", "vlans"),
     ],
     policy.DIALECT_SWITCH: [
-        ("shutdown", "ports"), ("no shutdown", "ports"), ("speed 100 full-duplex", "ports"), ("auto-negotiate", "ports"),
+        ("shutdown", "switch_ports"), ("no shutdown", "switch_ports"), ("speed 100 full-duplex", "switch_ports"), ("auto-negotiate", "switch_ports"),
         ("poe", "poe"), ("no poe", "poe"), ("poe reset", "poe"), ("vlan 30", "vlans"), ('vlan name 30 "iot"', "vlans"),
         ("vlan participation include 30", "vlans"), ("vlan pvid 30", "vlans"), ("vlan tagging 30", "vlans"),
     ],
@@ -77,6 +76,19 @@ NEVER = {
         "ip ssh server disable", "enable password x",
     ],
 }
+
+# Never passed on: firewall, NAT, port forwards and VPNs, whatever the settings.
+NO_OPENINGS = {
+    policy.DIALECT_HIVEOS: ["ip-policy allow-all", "mac-policy x", "ip nat-policy web", "user-profile x ip-policy-default-action permit",
+                            "vpn server-ipsec-tunnel x", "forwarding-engine static-rule x"],
+    policy.DIALECT_EXOS: ["configure access-list web ports 1", "enable nat", "create vlan x; configure upnp enable"],
+    policy.DIALECT_SWITCH: ["ip access-group web in", "access-list 1 permit any", "ip nat inside", "port-forward 80"],
+}
+
+
+@pytest.mark.parametrize(("dialect", "command"), [(d, c) for d, items in NO_OPENINGS.items() for c in items])
+def test_no_firewall_nat_or_port_forward_command_gets_through(dialect: str, command: str) -> None:
+    assert not policy.check(dialect, command, ALL).allowed
 
 
 @pytest.mark.parametrize(("dialect", "command", "category"), [(d, c, k) for d, items in SENT.items() for c, k in items])
@@ -101,7 +113,7 @@ def test_reads_saves_navigation_and_restarts() -> None:
     assert not policy.check("hiveos", "save config", set()).allowed, "nothing to save on a read-only device"
     assert policy.check("hiveos", "save config", {"dhcp"}).allowed
     assert not policy.check("hiveos", "save config", {"restart"}).allowed
-    assert policy.check("exos", "save configuration", {"ports"}).allowed
+    assert policy.check("exos", "save configuration", {"switch_ports"}).allowed
     assert policy.check("switch", "interface 1/0/3", set()).allowed
     assert policy.check("switch", "configure", set()).allowed
     assert not policy.check("hiveos", "configure", ALL).allowed
@@ -112,18 +124,37 @@ def test_reads_saves_navigation_and_restarts() -> None:
     assert not policy.check("hiveos", "x" * 600, ALL).allowed
 
 
+def test_names_in_quotes_may_contain_refused_words() -> None:
+    assert policy.check("hiveos", 'ssid "Guest nat"', ALL).allowed
+    assert not policy.check("hiveos", "ssid nat", ALL).allowed
+
+
+def test_switch_blocks_are_followed_mode_by_mode() -> None:
+    ok = ["vlan database", "vlan 30", 'vlan name 30 "iot"', "exit",
+          "configure", "interface 1/0/3", "vlan participation include 30", "vlan pvid 30", "no shutdown", "exit", "exit",
+          "write memory"]  # fmt: skip
+    verdicts = policy.check_sequence("switch", ok, ALL)
+    assert all(v.allowed for v in verdicts), [(c, v.reason) for c, v in zip(ok, verdicts, strict=True) if not v.allowed]
+    wrong_mode = policy.check_sequence("switch", ["configure", "vlan participation include 5"], ALL)
+    assert not wrong_mode[1].allowed and "configuration mode" in wrong_mode[1].reason
+    assert not policy.check_sequence("switch", ["vlan 30"], ALL)[0].allowed, "vlans are made in the vlan database"
+    assert not policy.check_sequence("switch", ["configure", "interface 1/0/3", "shutdown"], {"vlans"})[2].allowed
+
+
 # --------------------------------------------------------------------------
 # Settings
 # --------------------------------------------------------------------------
 
 
 def test_settings_are_checked(tmp_path) -> None:
-    good = {"name": "BR100", "host": "192.168.85.1", "username": "admin", "allow": ["dhcp"]}
+    good = {"name": "BR100", "host": "192.168.85.1", "username": "admin", "allow": ["dhcp"], "dialect": "hiveos"}
     cfg = make_config(tmp_path, {"br100": good})
     dev = cfg.devices["br100"]
-    assert dev.allow == {"dhcp"} and dev.max_changes_per_hour == 300 and dev.port == 22
+    assert dev.allow == {"dhcp"} and dev.max_changes_per_hour == 300 and dev.port == 22 and dev.dialect == "hiveos"
+    assert dev.max_changes_per_minute == 60 and dev.approve == frozenset()
     assert "pw-br100-secret" not in json.dumps(dev.public()) and "username" not in dev.public()
     assert "pw-br100" not in repr(dev)
+    assert cfg.alerts.url is None
 
     def bad(raw: dict[str, Any], secrets: dict[str, Any] | None = None) -> str:
         with pytest.raises(ConfigError) as err:
@@ -133,14 +164,24 @@ def test_settings_are_checked(tmp_path) -> None:
     srv = {"allowed_clients": ["10.10.10.20"]}
     assert "allowed_clients" in bad({"server": {}, "devices": {"br100": good}})
     assert "allow may only" in bad({"server": srv, "devices": {"br100": {**good, "allow": ["everything"]}}})
+    assert "allow may only" in bad({"server": srv, "devices": {"br100": {**good, "allow": ["ports"]}}})
     assert "unknown setting" in bad({"server": srv, "devices": {"br100": {**good, "password": "x"}}})
     assert "password or a key_file" in bad({"server": srv, "devices": {"br100": good}}, {})
     assert "config.toml doesn't" in bad({"server": srv, "devices": {}}, {"devices": {"br100": {"password": "x"}}})
     assert "device id" in bad({"server": srv, "devices": {"Bad Id": good}}, {})
+    no_dialect = {k: v for k, v in good.items() if k != "dialect"}
+    assert "dialect is required" in bad({"server": srv, "devices": {"br100": no_dialect}})
+    assert "approve may only" in bad({"server": srv, "devices": {"br100": {**good, "approve": ["restart"]}}})
+    assert "unknown setting" in bad({"server": {**srv, "token_file": "x"}, "devices": {"br100": good}})
+    assert "url" in bad({"server": srv, "devices": {"br100": good}, "alerts": {"url": "ftp://x"}})
+    assert "events" in bad({"server": srv, "devices": {"br100": good}, "alerts": {"url": "udp://10.0.0.5:5000", "events": ["all"]}})
+    cfg = parse({"server": srv, "devices": {"br100": good}, "alerts": {"url": "udp://10.0.0.5:5000", "format": "json"}},
+                {"devices": {"br100": {"password": "x"}}}, tmp_path)  # fmt: skip
+    assert cfg.alerts.url == "udp://10.0.0.5:5000" and "reads" not in cfg.alerts.events
 
 
 # --------------------------------------------------------------------------
-# The HTTPS service, through Home Assistant's client
+# The service, through Home Assistant's client
 # --------------------------------------------------------------------------
 
 
@@ -176,6 +217,8 @@ class FakeDevice:
             )
 
             raise Err(command, "invalid input")
+        if command == "show slow":
+            await asyncio.sleep(0.5)
         return f"output of {command}\nsecurity-object home security protocol-suite wpa2-aes-psk ascii-key topsecret1"
 
     async def run_sequence(self, commands: list[str], confirm: bool = True) -> list[str]:
@@ -197,24 +240,27 @@ def _allow_localhost_sockets() -> None:
     pytest_socket.socket_allow_hosts(["127.0.0.1"])
 
 
+DEVICES = {
+    "br100": {"name": "BR100", "host": "192.168.85.1", "username": "admin", "allow": ["dhcp", "restart"], "approve": ["restart"],
+              "max_changes_per_hour": 3},
+    "ap1": {"name": "AP", "host": "10.10.10.4", "username": "admin"},
+    "sw": {"name": "SR switch", "host": "10.10.10.5", "username": "admin", "dialect": "switch", "allow": ["vlans", "switch_ports"],
+           "max_changes_per_minute": 4},
+}  # fmt: skip
+
+
 @pytest.fixture
-async def gatekeeper(tmp_path) -> AsyncIterator[tuple[str, str, Any, Any]]:
-    cfg = make_config(
-        tmp_path,
-        {
-            "br100": {"name": "BR100", "host": "192.168.85.1", "username": "admin", "allow": ["dhcp"], "max_changes_per_hour": 3},
-            "ap1": {"name": "AP", "host": "10.10.10.4", "username": "admin"},
-        },
-    )
-    runner, url, fingerprint, gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
+async def gatekeeper(tmp_path) -> AsyncIterator[tuple[str, Any, Any]]:
+    cfg = make_config(tmp_path, DEVICES)
+    runner, url, gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
     async with aiohttp.ClientSession() as session:
-        yield url, fingerprint, gk, session
+        yield url, gk, session
     await runner.cleanup()
 
 
-def _client(gk_fixture: tuple[str, str, Any, Any], device: str = "br100", token: str = TOKEN) -> tuple[GatekeeperClient, Any]:
-    url, fingerprint, gk, session = gk_fixture
-    return GatekeeperClient(GatekeeperApi(session, url, token, fingerprint), device), gk.devices[device].client
+def _client(gk_fixture: tuple[str, Any, Any], device: str = "br100") -> tuple[GatekeeperClient, Any]:
+    url, gk, session = gk_fixture
+    return GatekeeperClient(GatekeeperApi(session, url), device), gk.devices[device].client
 
 
 async def test_reads_go_through_with_secrets_hidden(gatekeeper) -> None:
@@ -234,13 +280,22 @@ async def test_changes_need_their_kind_allowed(gatekeeper) -> None:
         await client.run("ssid evil")
     with pytest.raises(AerohiveCommandError, match="never passed on"):
         await client.run("admin root-admin admin password x")
-    with pytest.raises(AerohiveCommandError, match="restarting this device isn't allowed"):
-        await client.reboot()
+    with pytest.raises(AerohiveCommandError, match="never passed on"):
+        await client.run("ip-policy open")
     assert device.sent == ["no interface mgt0.1 dhcp-server enable", "save config"]
     ap, ap_device = _client(gatekeeper, "ap1")
     with pytest.raises(AerohiveCommandError, match="no changes"):
         await ap.run("save config")
+    with pytest.raises(AerohiveCommandError, match="restarting this device isn't allowed"):
+        await ap.reboot()
     assert ap_device.sent == []
+
+
+async def test_the_dialect_is_fixed_on_the_gatekeeper(gatekeeper) -> None:
+    client, _ = _client(gatekeeper)
+    with pytest.raises(AerohiveCommandError, match="only its owner"):
+        await client.async_set_dialect("switch")
+    await client.async_set_dialect("hiveos")
 
 
 async def test_a_sequence_is_all_or_nothing(gatekeeper) -> None:
@@ -250,7 +305,21 @@ async def test_a_sequence_is_all_or_nothing(gatekeeper) -> None:
     assert device.sent == []
 
 
-async def test_hourly_limit(gatekeeper) -> None:
+async def test_switch_changes_only_as_a_checked_block(gatekeeper) -> None:
+    client, device = _client(gatekeeper, "sw")
+    with pytest.raises(AerohiveCommandError, match="whole block"):
+        await client.run("configure")
+    with pytest.raises(AerohiveCommandError, match="configuration mode"):
+        await client.run_sequence(["configure", "vlan participation include 5", "exit"])
+    await client.run_sequence(["configure", "interface 1/0/3", "vlan pvid 30", "exit", "exit"])
+    assert device.sent == ["configure", "interface 1/0/3", "vlan pvid 30", "exit", "exit"]
+    # A block bigger than the per-minute limit is refused whole.
+    big = ["configure", "interface 1/0/3", *["vlan pvid 30"] * 5, "exit", "exit"]
+    with pytest.raises(AerohiveCommandError, match="changes at once"):
+        await client.run_sequence(big)
+
+
+async def test_change_limits(gatekeeper) -> None:
     client, device = _client(gatekeeper)
     for _ in range(3):
         await client.run("no interface mgt0.1 dhcp-server enable")
@@ -258,65 +327,185 @@ async def test_hourly_limit(gatekeeper) -> None:
         await client.run("no interface mgt0.1 dhcp-server enable")
     await client.run("show version")  # reads aren't counted
     assert len(device.sent) == 4
+    sw, _ = _client(gatekeeper, "sw")
+    await sw.run_sequence(["configure", "interface 1/0/3", "vlan pvid 30", "vlan tagging 30", "shutdown", "exit", "exit"])
+    with pytest.raises(AerohiveCommandError, match="max_changes_per_minute"):
+        await sw.run_sequence(["configure", "interface 1/0/4", "vlan pvid 30", "vlan tagging 30", "exit", "exit"])
+
+
+async def test_request_limits(tmp_path) -> None:
+    cfg = make_config(tmp_path, {"ap1": {"host": "10.10.10.4", "username": "admin"}, "ap2": {"host": "10.10.10.6", "username": "admin"}},
+                      server={"max_requests_per_minute": 5, "max_in_flight": 1})  # fmt: skip
+    runner, url, _gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
+    try:
+        async with aiohttp.ClientSession() as session:
+            ap1 = GatekeeperClient(GatekeeperApi(session, url), "ap1")
+            ap2 = GatekeeperClient(GatekeeperApi(session, url), "ap2")
+            slow = asyncio.create_task(ap1.run("show slow"))
+            await asyncio.sleep(0.1)
+            with pytest.raises(AerohiveCommandError, match="max_in_flight"):
+                await ap2.run("show version")
+            await slow
+            await ap2.run("show version")
+            with pytest.raises(AerohiveCommandError, match="max_requests_per_minute"):
+                for _ in range(5):
+                    await ap2.run("show version")
+    finally:
+        await runner.cleanup()
+
+
+async def _wait_for(predicate, seconds: float = 3.0) -> None:
+    for _ in range(int(seconds / 0.02)):
+        if predicate():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("timed out")
+
+
+async def test_approval_on_the_gatekeeper(gatekeeper, tmp_path) -> None:
+    _url, gk, _session = gatekeeper
+    client, device = _client(gatekeeper)
+    task = asyncio.create_task(client.reboot())
+    await _wait_for(lambda: list((tmp_path / "pending").glob("*.json")))
+    pending = next((tmp_path / "pending").glob("*.json"))
+    entry = json.loads(pending.read_text())
+    assert entry["kinds"] == ["restart"] and entry["commands"] == ["reboot"] and device.sent == []
+    assert gk.status()["waiting_for_approval"][0]["id"] == entry["id"]
+    (tmp_path / "approvals" / f"{entry['id']}.approve").touch()
+    await task
+    assert device.sent == ["reboot"] and not pending.exists()
+
+    task = asyncio.create_task(client.reboot())
+    await _wait_for(lambda: list((tmp_path / "pending").glob("*.json")))
+    aid = next((tmp_path / "pending").glob("*.json")).stem
+    (tmp_path / "approvals" / f"{aid}.deny").touch()
+    with pytest.raises(AerohiveCommandError, match="declined"):
+        await task
+    with pytest.raises(AerohiveCommandError, match="nobody approved"):
+        await client.reboot()
+    assert device.sent == ["reboot"]
+
+
+async def test_alerts_reach_the_alert_device(tmp_path) -> None:
+    from aiohttp import web
+
+    received: list[tuple[str, str]] = []
+
+    async def alert(request: web.Request) -> web.Response:
+        received.append((request.headers.get("Content-Type", ""), await request.text()))
+        return web.Response(text="ok")
+
+    receiver = web.Application()
+    receiver.router.add_post("/alert", alert)
+    rx = web.AppRunner(receiver)
+    await rx.setup()
+    port = free_port()
+    await web.TCPSite(rx, "127.0.0.1", port).start()
+    cfg = make_config(tmp_path, {"br100": {"name": "BR100", "host": "192.168.85.1", "username": "admin", "allow": ["dhcp"]}},
+                      alerts={"url": f"http://127.0.0.1:{port}/alert", "format": "json"})  # fmt: skip
+    runner, url, gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
+    try:
+        async with aiohttp.ClientSession() as session:
+            client = GatekeeperClient(GatekeeperApi(session, url), "br100")
+            await client.run("show version")
+            await client.run("no interface mgt0.1 dhcp-server enable")
+            with pytest.raises(AerohiveCommandError):
+                await client.run("ssid evil")
+            await _wait_for(lambda: len(received) >= 2)
+    finally:
+        await runner.cleanup()
+        await rx.cleanup()
+    notices = [json.loads(body) for _ctype, body in received]
+    assert [n["event"] for n in notices] == ["changes", "refused"], "reads aren't sent unless listed"
+    assert notices[0]["commands"] == ["no interface mgt0.1 dhcp-server enable"] and notices[0]["device_name"] == "BR100"
+    assert notices[1]["source"] == "aerohive-gatekeeper" and "ssid evil" in notices[1]["commands"][0]
+    assert all(ctype.startswith("application/json") for ctype, _ in received)
+    assert gk.alerts.sent == 2 and gk.alerts.failed == 0
+
+
+def test_alert_text_format() -> None:
+    from aerohive_gatekeeper.config import AlertConfig
+    from aerohive_gatekeeper.server import Alerts
+
+    text = Alerts(AlertConfig(url="http://x")).\
+        _text({"event": "changes", "device_name": "BR100", "message": "2 changes", "commands": [f"c{i}" for i in range(7)]})
+    assert text.splitlines() == ["Gatekeeper changes on BR100: 2 changes", "> c0", "> c1", "> c2", "> c3", "> c4", "(+2 more)"]
 
 
 async def test_device_errors_and_listing(gatekeeper) -> None:
     client, _ = _client(gatekeeper)
     with pytest.raises(AerohiveCommandError, match="invalid input"):
         await client.run("show bad")
-    url, fingerprint, _gk, session = gatekeeper
-    devices = await GatekeeperApi(session, url, TOKEN, fingerprint).devices()
-    assert {d["id"] for d in devices} == {"br100", "ap1"}
+    url, _gk, session = gatekeeper
+    devices = await GatekeeperApi(session, url).devices()
+    assert {d["id"] for d in devices} == {"br100", "ap1", "sw"}
     text = json.dumps(devices)
     assert "pw-" not in text and "admin" not in text
 
 
-async def test_wrong_token_wrong_certificate_wrong_address(gatekeeper, tmp_path) -> None:
-    client, device = _client(gatekeeper, token="wrong")
-    with pytest.raises(AerohiveAuthError):
-        await client.run("show version")
-    url, _, _gk, session = gatekeeper
-    other = GatekeeperClient(GatekeeperApi(session, url, TOKEN, "00" * 32), "br100")
-    with pytest.raises(GatekeeperError):
-        await other.run("show version")
-    for _ in range(12):
-        with pytest.raises(AerohiveAuthError):
-            await client.run("show version")
-    good, _ = _client(gatekeeper)
-    with pytest.raises(AerohiveAuthError, match="too many wrong tokens"):
-        await good.run("show version")
-    assert device.sent == []
-    log = (tmp_path / "audit.jsonl").read_text()
-    assert "wrong or missing token" in log and TOKEN not in log
-
-
 async def test_only_allowed_addresses(tmp_path) -> None:
     cfg = make_config(tmp_path, {"br100": {"host": "192.168.85.1", "username": "admin"}}, allowed=["10.10.10.20"])
-    runner, url, fingerprint, _gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
+    runner, url, gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
     try:
         async with aiohttp.ClientSession() as session:
             with pytest.raises(AerohiveAuthError, match="may not use"):
-                await GatekeeperClient(GatekeeperApi(session, url, TOKEN, fingerprint), "br100").run("show version")
+                await GatekeeperClient(GatekeeperApi(session, url), "br100").run("show version")
+    finally:
+        await runner.cleanup()
+    assert gk.devices["br100"].client.sent == []
+    assert "address not allowed" in (tmp_path / "audit.jsonl").read_text()
+
+
+async def test_no_way_to_change_settings_from_home_assistant(gatekeeper) -> None:
+    url, _gk, session = gatekeeper
+    for path in ("/v1/config", "/v1/approve", "/v1/devices/br100/approve", "/v1/devices/br100/allow", "/v1/web-user"):
+        async with session.post(f"{url}{path}", json={}) as resp:
+            assert resp.status in (404, 405), path
+
+
+async def test_audit_log_and_diagnostics_hide_secrets(gatekeeper, tmp_path) -> None:
+    from aerohive_gatekeeper.diagnostics import render
+
+    _url, gk, _session = gatekeeper
+    gk.devices["br100"].cfg = gk.devices["br100"].cfg.__class__(**{**gk.devices["br100"].cfg.__dict__, "allow": frozenset({"keys"})})
+    client, _ = _client(gatekeeper)
+    await client.run("user tv password Sup3rSecretKey", hide=["Sup3rSecretKey"])
+    with pytest.raises(AerohiveCommandError):
+        await client.run('ssid "<script>"')
+    entries = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
+    assert entries[-2]["allowed"] is True and entries[-2]["category"] == "keys"
+    assert "Sup3rSecretKey" not in json.dumps(entries)
+    status = gk.status()
+    assert status["recent"][-1]["allowed"] is False and "pw-" not in json.dumps(status)
+    page = render(status)
+    assert "BR100" in page and "<script>" not in page and "Sup3rSecretKey" not in page
+    assert "<form" not in page and "<button" not in page
+
+
+async def test_diagnostics_app(gatekeeper) -> None:
+    from aiohttp import web
+
+    _url, gk, session = gatekeeper
+    runner = web.AppRunner(gk.diagnostics_app())
+    await runner.setup()
+    port = free_port()
+    await web.TCPSite(runner, "127.0.0.1", port).start()
+    try:
+        async with session.get(f"http://127.0.0.1:{port}/") as resp:
+            assert resp.status == 200 and "no-store" in resp.headers.get("Cache-Control", "")
+            assert "Gatekeeper" in await resp.text()
+        async with session.get(f"http://127.0.0.1:{port}/status.json") as resp:
+            data = await resp.json()
+            assert {d["id"] for d in data["devices"]} == {"br100", "ap1", "sw"}
+        async with session.post(f"http://127.0.0.1:{port}/", data="x") as resp:
+            assert resp.status == 405
     finally:
         await runner.cleanup()
 
 
-async def test_audit_log_hides_secrets(gatekeeper, tmp_path) -> None:
-    _url, _fingerprint, gk, _session = gatekeeper
-    gk.devices["br100"].cfg = gk.devices["br100"].cfg.__class__(**{**gk.devices["br100"].cfg.__dict__, "allow": frozenset({"keys"})})
-    client, _ = _client(gatekeeper)
-    await client.run("user tv password Sup3rSecretKey", hide=["Sup3rSecretKey"])
-    entries = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
-    assert entries[-1]["allowed"] is True and entries[-1]["category"] == "keys"
-    assert "Sup3rSecretKey" not in json.dumps(entries)
-
-
-def test_address_and_fingerprint_forms() -> None:
-    assert normalize_url("10.10.10.30") == "https://10.10.10.30:8443"
-    assert normalize_url("https://gk.lan:9443/") == "https://gk.lan:9443"
-    for bad in ("http://10.0.0.1", "https://user@host", "https://host/path"):
+def test_address_forms() -> None:
+    assert normalize_url("10.10.10.30") == "http://10.10.10.30:8443"
+    assert normalize_url("http://gk.lan:9443/") == "http://gk.lan:9443"
+    for bad in ("https://10.0.0.1", "ftp://x", "http://user@host", "http://host/path"):
         with pytest.raises(ValueError):
             normalize_url(bad)
-    assert parse_fingerprint(":".join(["AB"] * 32)) == bytes([0xAB] * 32)
-    with pytest.raises(ValueError):
-        parse_fingerprint("AB:CD")

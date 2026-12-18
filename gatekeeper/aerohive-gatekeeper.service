@@ -13,6 +13,11 @@ ExecStart=/opt/aerohive-gatekeeper/venv/bin/python -I -m aerohive_gatekeeper ser
 LoadCredential=secrets.toml:/etc/aerohive-gatekeeper/secrets.toml
 LogsDirectory=aerohive-gatekeeper
 LogsDirectoryMode=0750
+# Changes waiting for approval are written here; the answers are read from the approvals folder,
+# which belongs to root, so the service (and anything that reaches it) can't approve itself.
+StateDirectory=aerohive-gatekeeper
+StateDirectoryMode=0750
+ReadOnlyPaths=-/var/lib/aerohive-gatekeeper-approvals
 Restart=on-failure
 RestartSec=5
 UMask=0077

@@ -21,8 +21,12 @@ then **Report a vulnerability**. Please don't open a public issue for security p
   [Installation → Options](docs/installation.md#setup).
 - For the strongest separation, put the [gatekeeper](gatekeeper/README.md) between Home
   Assistant and the devices: it holds the device passwords, checks every command against what you
-  allowed for each device (everything else is refused), verifies device SSH keys and keeps an
-  audit log. Home Assistant then holds no device passwords.
+  allowed for each device (everything else is refused, firewall and NAT changes always), limits how
+  much can happen at once, can wait for your approval, sends alerts, verifies device SSH keys and
+  keeps an audit log. Home Assistant then holds no device passwords. The link from Home Assistant to
+  the gatekeeper is plain HTTP on your network, accepted only from Home Assistant's address.
+- Nothing in Home Assistant needs to run commands on OPNsense: see
+  [docs/opnsense-lockdown.md](docs/opnsense-lockdown.md) to make it reachable only from your computer.
 - Connected directly, SSH host keys are not verified (`known_hosts=None`), which is common for LAN
   appliances. Only use the integration on networks you trust.
 - The devices only support legacy SSH algorithms (SHA-1 key exchange and MACs, CBC

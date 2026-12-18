@@ -2,7 +2,8 @@
 
 It holds every device password, keeps the device sessions, and passes on only the reads and the
 kinds of change that its configuration allows for each device (deny by default). Home Assistant
-gets a token, never a device password.
+never gets a device password, can't change the gatekeeper's rules, and can't approve what
+the owner wants to approve himself.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
