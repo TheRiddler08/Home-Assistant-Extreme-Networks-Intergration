@@ -106,7 +106,9 @@ and never saves. It adds no port forwards from the internet and changes no admin
 settings. Delete the API key in OPNsense when it's done.
 
 To make sure only you can run commands on OPNsense, see
-[docs/opnsense-lockdown.md](../docs/opnsense-lockdown.md).
+[docs/opnsense-lockdown.md](../docs/opnsense-lockdown.md). If you use the onboarding portal,
+Home Assistant keeps a read-only OPNsense key so it can read the router's ARP table (step 6b
+there); it still can't change the router.
 
 ## Install on Ubuntu Server (Proxmox)
 

@@ -58,6 +58,9 @@ or `su` for root commands.
 
 1. **Pass**, protocol TCP, source `10.10.10.41`, destination **This Firewall**, destination ports
    22 (SSH) and 443 (HTTPS). Description: "Admin from my PC".
+   - Only if you use the onboarding portal (step 6b): one more **Pass**, protocol TCP, source
+     Home Assistant's address, destination **This Firewall**, port 443 only (no SSH).
+     Description: "Home Assistant reads the router".
 2. **Block**, protocol TCP, source **LAN net**, destination **This Firewall**, destination ports
    22 and 443 (and 80 if the web page also listens there). Description: "No admin from the rest of LAN".
 
@@ -69,12 +72,40 @@ When those rules work, you can turn off the anti-lockout rule: **System → Sett
 Administration → Disable web GUI redirect rule / Anti-lockout**: ticked. Your "Admin from my PC"
 rule now does its job.
 
-## 6. No standing API keys
+## 6. No standing API keys that can change anything
 
 1. **System → Access → Users**: on every user, open **API keys** and delete them all.
-2. In Home Assistant, remove any OPNsense entry (Settings → Devices & services), so it keeps no key.
+2. In Home Assistant, remove any OPNsense entry that uses an admin key (Settings → Devices &
+   services), so it keeps no key that can change the router.
 3. When you run `aerohive-gatekeeper opnsense-apply`, make a key on your own user just before,
    paste it when asked (it isn't saved), and delete the key right after.
+
+## 6b. A read-only key for the onboarding portal (only if you use it)
+
+On OPNsense, the onboarding portal needs Home Assistant to read the router's ARP table (which
+device has which address): that's how it knows which device is asking and shows the approved
+password to that device only. Give Home Assistant its own user that can read, and nothing else.
+
+1. **System → Access → Users → Add**: user name `homeassistant-read`, a long random password,
+   **Login shell** `/sbin/nologin`, and not in any group (above all not `admins`).
+2. Save, then edit the user again. Under **Privileges**, add only:
+   - **Lobby: Dashboard** (hostname and version; Home Assistant needs this one to connect)
+   - **Diagnostics: ARP Table** (which device has which address: the portal needs this)
+   - optional: **Status: Interfaces** (ports and traffic shown in Home Assistant)
+
+   Don't add DHCP, Dnsmasq, Gateways, Firewall or System pages: those privileges also allow
+   changing what they show.
+3. Under **API keys**, press **+** to make a key for this user; the browser downloads it.
+4. In Home Assistant: **Add integration → Aerohive → OPNsense router (API key)**, with the router's address
+   and that key and secret. Then delete the downloaded key file.
+5. Add the firewall rule from step 5 that lets Home Assistant's address reach port 443.
+
+Home Assistant can then read the router but not change it: anything it tries to change (a
+network setup apply, a restart) is refused by OPNsense. Network changes still go through
+`opnsense-apply` with a temporary admin key, as in step 6.
+
+Privilege names are from recent OPNsense releases and can differ slightly in yours; **System →
+Access → Users**, then the user's **Effective Privileges**, shows what it has.
 
 ## 7. The console and Proxmox
 

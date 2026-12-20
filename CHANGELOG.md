@@ -5,6 +5,12 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
 ## [Unreleased]
 
+### Changed
+- **OPNsense lockdown: a read-only key for the onboarding portal.** On OPNsense the portal needs
+  Home Assistant to read the router's ARP table. The lockdown steps now keep that with a separate
+  user that has only the *Lobby: Dashboard* and *Diagnostics: ARP Table* privileges, plus a
+  firewall rule for Home Assistant's address on port 443, so it can read the router but not change it.
+
 ## [0.32.0] - 2026-12-18
 
 ### Added

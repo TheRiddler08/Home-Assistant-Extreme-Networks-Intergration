@@ -54,6 +54,10 @@ The pages, questions, rules, limits and approval are the same. The differences:
   poll) and its cookie; a device that isn't in the table yet is asked to reconnect and try again.
 - Approved pages are kept in Home Assistant's memory only, for an hour.
 - Port 8099 must be free on the Home Assistant host; if it isn't, the Setup tab says so.
+- Home Assistant needs to read the router's ARP table, so keep the OPNsense entry in Home
+  Assistant with a **read-only** key (only the *Lobby: Dashboard* and *Diagnostics: ARP Table*
+  privileges): see [Lock OPNsense, step 6b](opnsense-lockdown.md#6b-a-read-only-key-for-the-onboarding-portal-only-if-you-use-it).
+  Approving a device doesn't change anything on the router.
 
 ## Setting it up
 
