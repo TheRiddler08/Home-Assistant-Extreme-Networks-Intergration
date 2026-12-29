@@ -5,6 +5,8 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-29
+
 ### Added
 - **netmon: a UPS and network monitoring dashboard** on its own small VM ([netmon/README.md](netmon/README.md)).
   It reads UPSes with Network UPS Tools and passes them to Home Assistant's Network UPS Tools
