@@ -2,13 +2,14 @@
 # Install or upgrade the Aerohive gatekeeper on Ubuntu Server 24.04 LTS or newer, e.g. a Proxmox VM.
 #
 #   sudo ./install.sh --ha-ip 10.10.10.20 [--admin-ip 10.10.10.41] [--web-ip 10.10.10.30]
-#                     [--port 8443] [--web-port 9443] [--no-ssh-hardening]
+#                     [--reader-ip 10.10.10.31] [--port 8443] [--web-port 9443] [--no-ssh-hardening]
 #
 # Run it from a copy of the repository. It changes this machine only: it installs the service,
 # turns on the firewall (the gatekeeper only from Home Assistant; SSH and the diagnostics page only
 # from your admin computer), the password-protected diagnostics page (Caddy), automatic security
 # updates, and key-only SSH logins for your own account when you already have an SSH key here.
-# Your network devices are not touched.
+# Your network devices are not touched. --reader-ip lets one more machine (the monitoring
+# dashboard, netmon/) read devices through the gatekeeper, and only read.
 set -euo pipefail
 umask 027
 
@@ -20,6 +21,7 @@ WEB_PORT=9443
 HA_IP=""
 ADMIN_IP=""
 WEB_IP=""
+READER_IP=""
 APPROVALS=/var/lib/aerohive-gatekeeper-approvals
 HARDEN_SSH=1
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -34,8 +36,9 @@ while [ $# -gt 0 ]; do
     --port) PORT="${2:-}"; shift 2 ;;
     --web-ip) WEB_IP="${2:-}"; shift 2 ;;
     --web-port) WEB_PORT="${2:-}"; shift 2 ;;
+    --reader-ip) READER_IP="${2:-}"; shift 2 ;;
     --no-ssh-hardening) HARDEN_SSH=0; shift ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -62,6 +65,8 @@ fi
 [ -n "$WEB_IP" ] || WEB_IP="$(hostname -I | awk '{print $1}')"
 valid_ip "$WEB_IP" || die "--web-ip $WEB_IP is not an IP address of this machine"
 [ "$WEB_IP" != "$HA_IP" ] || die "--web-ip must be this machine's address, not Home Assistant's"
+[ -z "$READER_IP" ] || valid_ip "$READER_IP" || die "--reader-ip $READER_IP is not an IP address"
+[ "$READER_IP" != "$HA_IP" ] || die "--reader-ip must be another machine than Home Assistant"
 ADMIN_USER="${SUDO_USER:-}"
 
 say "Packages"
@@ -103,10 +108,14 @@ chmod 0755 /usr/local/bin/aerohive-gatekeeper
 
 say "Settings"
 if [ ! -f "$CONF/config.toml" ]; then
-  sed "s/HA_ADDRESS/$HA_IP/; s/^port = 8443/port = $PORT/" "$SRC/gatekeeper/config.example.toml" > "$CONF/config.toml"
+  READERS="${READER_IP:+\"$READER_IP\"}"
+  sed "s/HA_ADDRESS/$HA_IP/; s/READER_ADDRESSES/$READERS/; s/^port = 8443/port = $PORT/" "$SRC/gatekeeper/config.example.toml" > "$CONF/config.toml"
   echo "Made $CONF/config.toml: add your devices there."
 else
   echo "Kept your $CONF/config.toml."
+  if [ -n "$READER_IP" ] && ! grep -Eq "^readers *=.*\"$READER_IP\"" "$CONF/config.toml"; then
+    echo "To let $READER_IP read, add it to [server] in $CONF/config.toml:  readers = [\"$READER_IP\"]"
+  fi
 fi
 chown root:"$SVC_USER" "$CONF/config.toml"; chmod 0640 "$CONF/config.toml"
 if [ ! -f "$CONF/secrets.toml" ]; then
@@ -164,6 +173,9 @@ say "Firewall"
 ufw --force default deny incoming >/dev/null
 ufw --force default allow outgoing >/dev/null
 ufw allow from "$HA_IP" to any port "$PORT" proto tcp comment 'Home Assistant to the gatekeeper' >/dev/null
+if [ -n "$READER_IP" ]; then
+  ufw allow from "$READER_IP" to any port "$PORT" proto tcp comment 'monitoring dashboard (read only)' >/dev/null
+fi
 if [ -n "$ADMIN_IP" ]; then
   ufw allow from "$ADMIN_IP" to any port 22 proto tcp comment 'admin SSH' >/dev/null
   ufw allow from "$ADMIN_IP" to "$WEB_IP" port "$WEB_PORT" proto tcp comment 'diagnostics page' >/dev/null

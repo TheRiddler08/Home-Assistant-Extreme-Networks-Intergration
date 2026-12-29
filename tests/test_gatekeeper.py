@@ -537,3 +537,48 @@ def test_wing_access_points_are_read_only(tmp_path) -> None:
     assert make_config(tmp_path, {"ap410": ap}).devices["ap410"].dialect == "wing"
     with pytest.raises(ConfigError, match="read only"):
         make_config(tmp_path, {"ap410": {**ap, "allow": ["wifi"]}})
+
+
+# --------------------------------------------------------------------------
+# Read-only addresses (the monitoring dashboard)
+# --------------------------------------------------------------------------
+
+
+async def test_a_reader_may_only_read(tmp_path) -> None:
+    cfg = make_config(tmp_path, DEVICES, allowed=["10.10.10.20"], server={"readers": ["127.0.0.1"], "reader_requests_per_minute": 5})
+    runner, url, gk = await start_gatekeeper(tmp_path, cfg, FakeDevice)
+    try:
+        async with aiohttp.ClientSession() as session:
+            api = GatekeeperApi(session, url)
+            assert {d["id"] for d in await api.devices()} == {"br100", "ap1", "sw"}
+            out = await GatekeeperClient(api, "br100").run("show running-config")
+            assert "topsecret1" not in out
+            # A change the device allows to Home Assistant is still refused to a reader.
+            async with session.post(f"{url}/v1/devices/br100/run", json={"command": "no interface mgt0.1 dhcp-server enable"}) as resp:
+                assert resp.status == 403 and "only read" in (await resp.json())["message"]
+            for path, body in (
+                ("/v1/devices/br100/close", {}), ("/v1/devices/br100/reboot", {}), ("/v1/devices/br100/connect", {}),
+                ("/v1/devices/sw/sequence", {"commands": ["show vlan"]}), ("/v1/devices/br100/dialect", {"dialect": "hiveos"}),
+            ):  # fmt: skip
+                async with session.post(f"{url}{path}", json=body) as resp:
+                    assert resp.status == 403, path
+            # Its own request limit (5 a minute here): 3 used above that reached the handler.
+            statuses = []
+            for _ in range(4):
+                async with session.post(f"{url}/v1/devices/ap1/run", json={"command": "show version"}) as resp:
+                    statuses.append(resp.status)
+            assert statuses[-1] == 429 and statuses[0] == 200
+    finally:
+        await runner.cleanup()
+    assert gk.devices["br100"].client.sent == ["show running-config"]
+    audit = (tmp_path / "audit.jsonl").read_text()
+    assert "read-only address" in audit and "only read (show commands)" in audit
+    assert gk.status()["readers"] == ["127.0.0.1/32"]
+
+
+def test_reader_settings_are_checked(tmp_path) -> None:
+    with pytest.raises(ConfigError, match="one or the other"):
+        make_config(tmp_path, DEVICES, allowed=["10.10.10.20"], server={"readers": ["10.10.10.0/24"]})
+    with pytest.raises(ConfigError, match="readers must be a list"):
+        make_config(tmp_path, DEVICES, server={"readers": "10.10.10.31"})
+    assert make_config(tmp_path, DEVICES).server.readers == ()

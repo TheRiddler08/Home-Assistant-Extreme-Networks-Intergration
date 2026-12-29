@@ -87,7 +87,8 @@ Networks (Local SSH)**, and choose **Scan my network** or **Enter IP address man
 | [Wi-Fi manager](docs/wifi.md) | Managing SSIDs and passwords |
 | [Network overview](docs/overview.md) | The combined *Aerohive Network* device |
 | [OPNsense](docs/opnsense.md) | OPNsense routers through the REST API: monitoring, ports, backups, network setup, fixed IPs, blocking, port forwards, onboarding portal |
-| [Power protection (UPS)](docs/ups.md) | Shutting the router and other devices down safely before a UPS (e.g. WalleCube W150) runs flat |
+| [Power protection (UPS)](docs/ups.md) | Shutting the router and other devices down safely before a UPS (e.g. WalleCube W150, Vertiv PSA6) runs flat |
+| [UPS and network dashboard (netmon)](netmon/README.md) | A small VM that reads your UPSes for Home Assistant and shows UPS, network map, traffic and Proxmox on one page |
 | [UniFi](docs/unifi.md) | Ubiquiti UniFi access points and switches through their controller |
 | [OpenWrt](docs/openwrt.md) | OpenWrt routers and access points: what's read, Wi-Fi control, limits |
 | [Switches](docs/switches.md) | SR-series and ExtremeXOS switches: ports, PoE, LLDP |

@@ -29,6 +29,7 @@ def render(status: dict[str, Any]) -> str:
         ".no{color:#b00020}.ok{color:#1b5e20}.wait{color:#8a5a00}code{font-size:12px}</style></head><body>",
         f"<h1>Gatekeeper {_e(status['version'])}</h1>",
         f"<p>Running since {_e(status['up_since'])}. Home Assistant may connect from {_e(', '.join(status['home_assistant']))}. "
+        f"{_e('Read only: ' + ', '.join(status.get('readers', [])) + '. ') if status.get('readers') else ''}"
         f"{_e(status['requests_in_last_minute'])} requests in the last minute (at most {_e(limits['requests_per_minute'])}); "
         f"{_e(status['running_now'])} running now (at most {_e(limits['requests_at_once'])}). This page refreshes every 15 seconds.</p>",
         "<h2>Devices</h2><table>",

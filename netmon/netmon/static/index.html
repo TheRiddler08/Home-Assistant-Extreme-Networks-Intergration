@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network and power</title>
+<link rel="stylesheet" href="app.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="viz-root">
+  <header class="top">
+    <div>
+      <h1>Network and power</h1>
+      <p class="sub" id="updated">Loading…</p>
+    </div>
+    <div class="range" role="group" aria-label="Chart range">
+      <button type="button" data-range="1h">1 hour</button>
+      <button type="button" data-range="6h">6 hours</button>
+      <button type="button" data-range="24h" aria-pressed="true">24 hours</button>
+    </div>
+  </header>
+
+  <p class="banner" id="banner" hidden></p>
+
+  <section class="tiles" id="tiles" aria-label="At a glance"></section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>Network map</h2>
+      <p class="sub">Drag a box to move it. Lines show link speed and how busy the link is now. Dashed boxes were found by LLDP.</p>
+      <button type="button" class="link-btn" id="reset-layout">Reset layout</button>
+    </div>
+    <div class="map-wrap"><svg id="map" role="img" aria-label="Network map"></svg></div>
+    <div class="legend" id="map-legend"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Power</h2><p class="sub">What each UPS keeps running.</p></div>
+    <div id="power"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><div class="card-head"><h2>UPS load</h2><p class="sub">Watts drawn, with the planned limit.</p></div><div id="chart-load"></div></div>
+    <div class="card"><div class="card-head"><h2>Battery charge</h2><p class="sub">Percent. A drop means the UPS ran on battery.</p></div><div id="chart-charge"></div></div>
+    <div class="card"><div class="card-head"><h2>Internet traffic</h2><p class="sub">OPNsense's WAN, megabits per second.</p></div><div id="chart-wan"></div></div>
+    <div class="card"><div class="card-head"><h2>Link traffic</h2><p class="sub">Each link's busier direction.</p></div><div id="links-table"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>Machines</h2><p class="sub">Answer time is a ping from this dashboard's machine.</p></div>
+    <div id="hosts-table"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><div class="card-head"><h2>Switch and access point ports</h2><p class="sub">Read through the gatekeeper, read only.</p></div><div id="ports-table"></div></div>
+    <div class="card"><div class="card-head"><h2>Proxmox</h2><p class="sub">Read with a look-only API token.</p></div><div id="proxmox-table"></div></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>UPS details</h2><p class="sub">As Network UPS Tools reports them.</p></div>
+    <div id="ups-table"></div>
+  </section>
+
+  <div class="tooltip" id="tooltip" role="status" hidden></div>
+</div>
+</body>
+</html>

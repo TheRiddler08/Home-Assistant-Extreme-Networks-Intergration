@@ -58,6 +58,7 @@ class Request:
     check: bool = False
     retry: bool = True
     save: bool = False
+    reads_only: bool = False  # from a read-only address (``readers``): anything but a read is refused
 
 
 class Device:
@@ -91,6 +92,8 @@ class Device:
         else:
             verdicts = policy.check_sequence(cfg.dialect, req.commands, cfg.allow, read_only=cfg.read_only)
         for cmd, verdict in zip(req.commands, verdicts, strict=True):
+            if req.reads_only and verdict.kind != "read":
+                raise Refused("refused", "this address may only read (show commands)", cmd)
             if not verdict.allowed:
                 raise Refused("refused", verdict.reason, cmd)
             if req.action == "run" and cfg.dialect == policy.DIALECT_SWITCH and verdict.kind in ("navigation", "change"):
@@ -112,6 +115,7 @@ class Gatekeeper:
         self.alerts = Alerts(config.alerts)
         self.turns = Turns(srv.max_in_flight)
         self.requests = RateWindow(MINUTE)
+        self.reader_requests = RateWindow(MINUTE)
 
     def device(self, dev_id: str) -> Device:
         dev = self.devices.get(dev_id)
@@ -238,7 +242,11 @@ class Gatekeeper:
         else:
             self.alerts.send("reads", "read", device=dev, commands=sent)
 
-    def blocked(self, client: str, path: str) -> None:
+    def blocked(self, client: str, path: str, reader: bool = False) -> None:
+        if reader:
+            self.audit.write(client=client, path=path, allowed=False, reason="read-only address asked for more than a read")
+            self.alerts.send("blocked", f"{client}, which may only read, asked for {path}; it was turned away", repeat_key=f"blocked:{client}")
+            return
         self.audit.write(client=client, path=path, allowed=False, reason="address not allowed")
         self.alerts.send("blocked", f"a request from {client}, which isn't Home Assistant, was turned away", repeat_key=f"blocked:{client}")
 
@@ -249,6 +257,7 @@ class Gatekeeper:
             "version": __version__,
             "up_since": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(STARTED)),
             "home_assistant": [str(n) for n in srv.allowed_clients],
+            "readers": [str(n) for n in srv.readers],
             "limits": {
                 "requests_per_minute": srv.max_requests_per_minute, "requests_at_once": srv.max_in_flight,
                 "approval_timeout_seconds": srv.approval_timeout, "approvals_waiting_at_once": srv.max_waiting_approvals,

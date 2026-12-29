@@ -8,6 +8,10 @@ port = 8443
 # Only these addresses may use the gatekeeper: Home Assistant's. The firewall allows the same.
 # The link from Home Assistant is plain HTTP on your own network: no token and no encryption.
 allowed_clients = ["HA_ADDRESS"]
+# Addresses that may only read (show commands) and list devices, such as the monitoring
+# dashboard's machine (netmon/). Every change, restart or session close from them is refused.
+readers = [READER_ADDRESSES]
+reader_requests_per_minute = 120  # their own limit, so they can't use up Home Assistant's
 audit_log = "/var/log/aerohive-gatekeeper/audit.jsonl"
 
 # Limits Home Assistant can't change:

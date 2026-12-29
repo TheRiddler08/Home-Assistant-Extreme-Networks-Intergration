@@ -24,6 +24,7 @@ jobs:
         with:
           node-version: "22"
       - run: node --check custom_components/aerohive_local/frontend/aerohive-network.js
+      - run: node --check netmon/netmon/static/app.js
       - run: npm install --no-save --no-package-lock playwright@1.63.0
       - run: npx playwright install --with-deps chromium
       - run: node tests/frontend/smoke.mjs

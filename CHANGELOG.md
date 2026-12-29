@@ -5,6 +5,22 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
 ## [Unreleased]
 
+### Added
+- **netmon: a UPS and network monitoring dashboard** on its own small VM ([netmon/README.md](netmon/README.md)).
+  It reads UPSes with Network UPS Tools and passes them to Home Assistant's Network UPS Tools
+  integration over the network, shuts the Proxmox host down cleanly on low battery, and serves one
+  page: UPS load against the planned limit, battery and time left, a network map with link speeds
+  and how busy each link is (from your settings and LLDP), internet traffic and gateway delay from
+  OPNsense, answer times, switch ports, and Proxmox hosts and VMs, with a day of history. It holds no
+  device passwords: switches and access points are read through the gatekeeper, read only. Comes
+  with an installer for Ubuntu Server 24.04 and `proxmox-host.sh` for the Proxmox hosts (USB
+  passthrough, shutdown on low battery, and NUT for a UPS plugged into the host, such as the
+  WalleCube W150 on the router box).
+- **Gatekeeper: read-only addresses** (`readers`). They may list devices and run reads only, with
+  their own request limit; anything else from them is refused, logged and alerted. The installer
+  takes `--reader-ip`. Gatekeeper package 0.4.0.
+- **docs/ups.md: the Vertiv Liebert PowerUPS 200 (PSA6-1500LVT).**
+
 ## [0.32.1] - 2026-12-20
 
 ### Changed

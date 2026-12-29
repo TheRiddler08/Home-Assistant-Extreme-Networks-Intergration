@@ -43,6 +43,7 @@ DEFAULT_MAX_REQUESTS_PER_MINUTE = 600
 DEFAULT_MAX_IN_FLIGHT = 4
 DEFAULT_MAX_WAITING_APPROVALS = 3
 DEFAULT_APPROVAL_TIMEOUT = 300
+DEFAULT_READER_REQUESTS_PER_MINUTE = 120
 STATE_DIR = Path("/var/lib/aerohive-gatekeeper")
 APPROVALS_DIR = Path("/var/lib/aerohive-gatekeeper-approvals")
 DEVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -99,6 +100,9 @@ class ServerConfig:
     max_waiting_approvals: int = DEFAULT_MAX_WAITING_APPROVALS
     web_listen: str = "127.0.0.1"  # the diagnostics page, reached only through Caddy
     web_port: int = 8081
+    # Addresses that may only read (show commands), such as the monitoring dashboard's machine.
+    readers: tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...] = ()
+    reader_requests_per_minute: int = DEFAULT_READER_REQUESTS_PER_MINUTE
 
 
 ALERT_EVENTS = ("refused", "approval", "changes", "restarts", "reads", "blocked")
@@ -143,7 +147,8 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
     _expect(
         srv,
         {"listen", "port", "allowed_clients", "known_hosts", "audit_log", "max_requests_per_minute", "max_in_flight",
-         "pending_dir", "approvals_dir", "approval_timeout", "max_waiting_approvals", "web_listen", "web_port"},
+         "pending_dir", "approvals_dir", "approval_timeout", "max_waiting_approvals", "web_listen", "web_port",
+         "readers", "reader_requests_per_minute"},
         "[server]",
     )  # fmt: skip
     clients_raw = srv.get("allowed_clients")
@@ -153,6 +158,16 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         clients = tuple(ipaddress.ip_network(str(c), strict=False) for c in clients_raw)
     except ValueError as err:
         raise ConfigError(f"[server] allowed_clients: {err}") from err
+    readers_raw = srv.get("readers", [])
+    if not isinstance(readers_raw, list):
+        raise ConfigError('[server] readers must be a list of addresses, e.g. ["10.10.10.31"]')
+    try:
+        readers = tuple(ipaddress.ip_network(str(c), strict=False) for c in readers_raw)
+    except ValueError as err:
+        raise ConfigError(f"[server] readers: {err}") from err
+    for net in readers:
+        if any(net.overlaps(c) for c in clients):
+            raise ConfigError(f"[server] readers: {net} is also in allowed_clients; an address is one or the other")
     audit = srv.get("audit_log", "/var/log/aerohive-gatekeeper/audit.jsonl")
     server = ServerConfig(
         listen=_str(srv.get("listen", "0.0.0.0"), "[server] listen"),
@@ -168,6 +183,10 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         max_waiting_approvals=_int(srv.get("max_waiting_approvals", DEFAULT_MAX_WAITING_APPROVALS), "[server] max_waiting_approvals", 1, 10),
         web_listen=_loopback(srv.get("web_listen", "127.0.0.1")),
         web_port=_int(srv.get("web_port", 8081), "[server] web_port", 1, 65535),
+        readers=readers,
+        reader_requests_per_minute=_int(
+            srv.get("reader_requests_per_minute", DEFAULT_READER_REQUESTS_PER_MINUTE), "[server] reader_requests_per_minute", 1, 600
+        ),
     )
     alerts = _alerts(raw.get("alerts") or {})
 

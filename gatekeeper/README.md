@@ -91,6 +91,14 @@ sudo aerohive-gatekeeper web-user pritner           # add a login or change its 
 sudo aerohive-gatekeeper web-user pritner --remove  # remove it
 ```
 
+## Read-only addresses (the monitoring dashboard)
+
+`readers` under `[server]` lists addresses that may only read: list devices and run `show ...`
+commands, at most `reader_requests_per_minute` a minute (120 by default, counted apart from Home
+Assistant's). Everything else from them (changes, restarts, closing a session, sequences) is refused,
+logged and alerted as *blocked*. [netmon](../netmon/README.md) uses this to show switch ports and
+neighbours without holding any device password. An address can't be in both lists.
+
 ## OPNsense
 
 Home Assistant and the gatekeeper run nothing on OPNsense. For network changes, Home Assistant's

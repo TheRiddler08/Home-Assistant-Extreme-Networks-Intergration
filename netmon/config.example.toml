@@ -1,0 +1,163 @@
+# netmon settings: the UPS and network monitoring dashboard.
+# Only root can change this file. After a change:
+#   sudo netmon check && sudo systemctl restart netmon
+# Passwords and API keys don't go here: they go in secrets.toml (root only).
+
+[web]
+# The service listens on this machine only; Caddy puts it on the network over HTTPS with a login.
+listen = "127.0.0.1"
+port = 8090
+history_hours = 24    # how far back the charts go (at most 168)
+sample_seconds = 30   # one chart point every this many seconds
+
+# ------------------------------------------------------------------------- UPSes
+# Each UPS is read from Network UPS Tools (NUT). "name" is the UPS's name in NUT's ups.conf.
+# host is where NUT runs: 127.0.0.1 for the UPS plugged into this VM (passed through by Proxmox),
+# or another machine's address for a UPS plugged in there.
+# rated_watts: the UPS's most watts (935 for the PSA6-1500LVT). NUT may not report watts for this
+# model, so the dashboard works them out from its load percentage and this number.
+# plan_watts: the most you plan to draw (about 80% of rated), drawn as a dashed line.
+# powers: which [[hosts]] this UPS keeps running (the Power section and the map's ⚡).
+
+[[ups]]
+name = "vertiv"
+title = "Vertiv PSA6-1500 (rack)"
+host = "127.0.0.1"
+rated_watts = 935
+plan_watts = 750
+powers = ["pve1", "summit"]
+
+# The WalleCube W150 on the router box: NUT runs on that box's Proxmox host (see
+# netmon/proxmox-host.sh --ups-server). A DC UPS reports no watts of its own; the W150's
+# rated 150 W is used with its load percentage.
+[[ups]]
+name = "w150"
+title = "WalleCube W150 (router box)"
+host = "10.10.10.2"
+rated_watts = 150
+plan_watts = 120
+powers = ["tiny"]
+
+# ------------------------------------------------------------------------- machines
+# Each machine to show and ping. kind picks the label on the map: internet, router, switch, ap,
+# server, proxmox, ha, gatekeeper, ups or other.
+# tcp_ports: tried when ping isn't answered (some machines drop ping), e.g. [22, 443].
+# gatekeeper = "<device id on the gatekeeper>": read this device's ports through the gatekeeper.
+# opnsense = true: this is the router read with the [opnsense] key.
+
+[[hosts]]
+id = "tiny"
+name = "Router box (Proxmox)"
+address = "10.10.10.2"
+kind = "proxmox"
+tcp_ports = [8006]
+
+[[hosts]]
+id = "opnsense"
+name = "OPNsense"
+address = "10.10.10.1"
+kind = "router"
+opnsense = true
+
+[[hosts]]
+id = "summit"
+name = "Summit X450e"
+address = "10.10.10.5"
+kind = "switch"
+gatekeeper = "summit"
+
+[[hosts]]
+id = "pve1"
+name = "Proxmox 1"
+address = "10.10.10.10"
+kind = "proxmox"
+tcp_ports = [8006]
+
+[[hosts]]
+id = "ha"
+name = "Home Assistant"
+address = "10.10.10.20"
+kind = "ha"
+tcp_ports = [8123]
+
+[[hosts]]
+id = "gatekeeper"
+name = "Gatekeeper"
+address = "10.10.10.30"
+kind = "gatekeeper"
+tcp_ports = [8443]
+
+[[hosts]]
+id = "netmon"
+name = "netmon (this machine)"
+address = "10.10.10.31"
+kind = "server"
+
+# ------------------------------------------------------------------------- links
+# Lines on the map you want drawn. Switches and access points read through the gatekeeper add
+# their LLDP neighbours by themselves. port: the port on the "from" side, for its speed and
+# traffic (a switch port read through the gatekeeper, or an OPNsense interface such as igc1 or LAN).
+
+[[links]]
+from = "tiny"
+to = "opnsense"
+label = "VM"
+
+[[links]]
+from = "opnsense"
+to = "summit"
+label = "LAN"
+port = "igc1"
+
+[[links]]
+from = "summit"
+to = "pve1"
+port = "1"
+
+[[links]]
+from = "pve1"
+to = "ha"
+label = "VM"
+
+[[links]]
+from = "pve1"
+to = "gatekeeper"
+label = "VM"
+
+[[links]]
+from = "pve1"
+to = "netmon"
+label = "VM"
+
+# ------------------------------------------------------------------------- sources
+# The gatekeeper, read only: add this machine's address to the gatekeeper's [server] readers.
+[gatekeeper]
+url = "http://10.10.10.30:8443"
+poll_seconds = 60
+
+# OPNsense with a read-only API key (key and secret in secrets.toml): interfaces and traffic,
+# and gateway delay. Its own certificate is usually self-signed, so it isn't checked by default.
+[opnsense]
+url = "https://10.10.10.1"
+verify_tls = false
+poll_seconds = 30
+
+# Proxmox hosts with a look-only API token (PVEAuditor role; token in secrets.toml under
+# [proxmox.<host id>]): the host's load and its VMs. node is the node's name in Proxmox.
+[[proxmox]]
+host = "tiny"
+url = "https://10.10.10.2:8006"
+node = "tiny"
+
+[[proxmox]]
+host = "pve1"
+url = "https://10.10.10.10:8006"
+node = "pve1"
+
+[ping]
+interval_seconds = 15
+timeout_seconds = 2
+
+[local]
+host = "netmon"      # this machine's id above, so its own traffic shows on its links
+interfaces = []      # empty: all but loopback

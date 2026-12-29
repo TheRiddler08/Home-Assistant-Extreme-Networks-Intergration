@@ -1,0 +1,48 @@
+[Unit]
+Description=netmon: UPS and network monitoring dashboard (read only)
+Documentation=https://github.com/TheRiddler08/Home-Assistant-Extreme-Networks-Intergration/tree/main/netmon
+After=network-online.target nut-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=netmon
+Group=netmon
+ExecStart=/opt/netmon/venv/bin/python -I -m netmon serve
+# API keys: readable by root only on disk, handed to the service at start.
+LoadCredential=secrets.toml:/etc/netmon/secrets.toml
+StateDirectory=netmon
+StateDirectoryMode=0750
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+# Lock the service down: it only reads, so it needs almost nothing.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RemoveIPC=yes
+# AF_NETLINK isn't needed; ping uses an unprivileged ICMP socket (AF_INET).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+
+[Install]
+WantedBy=multi-user.target

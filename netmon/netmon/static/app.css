@@ -1,0 +1,107 @@
+.viz-root {
+  color-scheme: light;
+  --page: #f9f9f9; --surface-1: #ffffff; --text-primary: #191919; --text-secondary: #666666;
+  --grid: #e7e7e7; --axis: #c2c2c2; --border: rgba(11,11,11,0.10);
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --good-text: #006c10; --critical-text: #b3261e; --warning-text: #8a5a00;
+  --node: #f3f3f3;
+}
+@media (prefers-color-scheme: dark) {
+  .viz-root {
+    color-scheme: dark;
+    --page: #0b0b0b; --surface-1: #191919; --text-primary: #efefef; --text-secondary: #9c9c9c;
+    --grid: #303030; --axis: #474747; --border: rgba(255,255,255,0.10);
+    --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05;
+    --good-text: #53c556; --critical-text: #ff8a80; --warning-text: #fbb315;
+    --node: #232323;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: #f9f9f9; }
+@media (prefers-color-scheme: dark) { body { background: #0b0b0b; } }
+.viz-root { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text-primary); background: var(--page);
+  max-width: 1400px; margin: 0 auto; padding: 20px 16px 48px; }
+h1 { font-size: 22px; margin: 0; font-weight: 650; }
+h2 { font-size: 16px; margin: 0; font-weight: 600; }
+.sub { color: var(--text-secondary); margin: 2px 0 0; font-size: 13px; }
+.top { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
+.range { display: flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface-1); }
+.range button { border: 0; background: none; color: var(--text-secondary); padding: 6px 12px; font: inherit; cursor: pointer; }
+.range button[aria-pressed="true"] { color: var(--text-primary); font-weight: 600; background: var(--node); }
+.banner { background: var(--surface-1); border: 1px solid var(--critical); border-radius: 10px; padding: 10px 14px; margin: 0 0 14px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.tile, .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+.card { margin-bottom: 14px; }
+.card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.card-head .sub { flex: 1 1 260px; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 0 14px; }
+.tile .label { color: var(--text-secondary); font-size: 13px; }
+.tile .value { font-size: 28px; font-weight: 600; margin: 2px 0; }
+.tile .value small { font-size: 14px; font-weight: 400; color: var(--text-secondary); }
+.tile .detail { font-size: 13px; color: var(--text-secondary); }
+.status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.status .dot { width: 18px; height: 18px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; color: #fff; font-weight: 700; }
+.status.good .dot { background: var(--good); } .status.good { color: var(--good-text); }
+.status.warning .dot { background: var(--warning); color: #0b0b0b; } .status.warning { color: var(--warning-text); }
+.status.critical .dot { background: var(--critical); } .status.critical { color: var(--critical-text); }
+.status.unknown .dot { background: var(--axis); } .status.unknown { color: var(--text-secondary); }
+.meter { position: relative; height: 8px; background: var(--grid); border-radius: 4px; margin: 8px 0 4px; }
+.meter .fill { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--series-1); }
+.meter .fill.over { background: var(--critical); }
+.meter .mark { position: absolute; top: -4px; bottom: -4px; width: 2px; background: var(--text-primary); }
+.map-wrap { width: 100%; overflow-x: auto; }
+#map { display: block; width: 100%; min-width: 640px; touch-action: none; }
+#map .link { stroke: var(--axis); stroke-linecap: round; fill: none; }
+#map .link.down { stroke: var(--critical); stroke-dasharray: 4 5; }
+#map .link-hit { stroke: transparent; stroke-width: 16; fill: none; cursor: help; }
+#map .link-label { font-size: 11px; fill: var(--text-secondary); paint-order: stroke; stroke: var(--surface-1); stroke-width: 4px; }
+#map .node rect { fill: var(--node); stroke: var(--border); stroke-width: 1.5; }
+#map .node.down rect { stroke: var(--critical); stroke-width: 2; }
+#map .node.lldp rect { stroke-dasharray: 5 4; stroke: var(--axis); }
+#map .node { cursor: grab; }
+#map .node text { fill: var(--text-primary); font-size: 12px; }
+#map .node .meta { fill: var(--text-secondary); font-size: 11px; }
+#map .node .badge { font-size: 11px; font-weight: 700; }
+#map .node circle.state { stroke: var(--surface-1); stroke-width: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--text-secondary); font-size: 12px; margin-top: 8px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { display: inline-block; width: 22px; height: 0; border-top: 3px solid var(--axis); }
+.power-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 8px 0; border-top: 1px solid var(--grid); }
+.power-row:first-child { border-top: 0; }
+.power-ups { font-weight: 600; min-width: 220px; }
+.arrow { color: var(--text-secondary); }
+.chip { border: 1px solid var(--border); border-radius: 999px; padding: 2px 10px 2px 6px; display: inline-flex; gap: 6px; align-items: center; background: var(--node); font-size: 13px; }
+.chip .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--axis); }
+.chip.up .dot { background: var(--good); } .chip.down .dot { background: var(--critical); }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--grid); vertical-align: middle; }
+th { color: var(--text-secondary); font-weight: 500; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.table-wrap { overflow-x: auto; max-height: 560px; overflow-y: auto; }
+.muted { color: var(--text-secondary); }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; height: 220px; overflow: visible; }
+.chart .grid line { stroke: var(--grid); }
+.chart .axis line { stroke: var(--axis); }
+.chart text { fill: var(--text-secondary); font-size: 11px; font-variant-numeric: tabular-nums; }
+.chart .series { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .ref { stroke: var(--text-secondary); stroke-dasharray: 5 4; stroke-width: 1.5; }
+.chart .cross { stroke: var(--axis); }
+.chart .hit { fill: transparent; }
+.chart-legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary); margin-top: 4px; }
+.chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.chart-legend i { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.chart-legend i.dash { height: 0; border-top: 2px dashed var(--text-secondary); }
+.spark { width: 120px; height: 28px; display: block; }
+.spark path { fill: none; stroke: var(--series-1); stroke-width: 1.5; }
+.empty { color: var(--text-secondary); padding: 12px 0; }
+.tooltip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface-1); color: var(--text-primary); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); max-width: 280px; }
+.tooltip .t-title { color: var(--text-secondary); margin-bottom: 4px; }
+.tooltip .t-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.tooltip .t-row b { font-variant-numeric: tabular-nums; }
+.tooltip .t-key { display: inline-flex; gap: 6px; align-items: center; color: var(--text-secondary); }
+.tooltip i { width: 10px; height: 3px; display: inline-block; border-radius: 2px; }
+.link-btn { background: none; border: 0; color: var(--series-1); cursor: pointer; font: inherit; font-size: 13px; padding: 0; margin-left: auto; }

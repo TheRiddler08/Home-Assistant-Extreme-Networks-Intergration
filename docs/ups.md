@@ -10,6 +10,17 @@ The UPS is read with **Network UPS Tools (NUT)** on the machine its USB cable is
 and Home Assistant's own **Network UPS Tools** integration. This integration doesn't talk to
 the UPS itself.
 
+### Vertiv Liebert PowerUPS 200 (PSA6-1500LVT)
+
+Rated 1500 VA / **935 W**; plan for about 750 W. Its **USB-B port on the back** is the data port
+(the front USB-A and USB-C ports only charge; the RJ45 jacks are surge protection only). NUT reads
+Liebert PSA UPSes with `usbhid-ups` (USB vendor `10af`). It may not report watts or runtime: the
+monitoring dashboard works watts out from the load percentage.
+
+The easiest setup is **netmon** ([netmon/README.md](../netmon/README.md)): a small VM with the UPS's
+USB passed through, which runs NUT for Home Assistant, shuts the Proxmox host down cleanly on low
+battery, and shows the UPS on a dashboard together with your network.
+
 ### WalleCube W150 (and W120)
 
 The W150's USB port is a standard USB power device (`04d8:d005`, "Smart UPS W150"). NUT's
@@ -30,7 +41,8 @@ Plug the UPS's USB cable into the machine that should run NUT, then:
 | --- | --- |
 | **Home Assistant OS** | The *Network UPS Tools* add-on (Settings → Add-ons). Driver `usbhid-ups`, port `auto`. |
 | **OPNsense** | The *os-nut* plugin (System → Firmware → Plugins), then Services → Network UPS Tools: driver *usbhid-ups*. Turn on its network server (*listen*) so Home Assistant can read it. OPNsense then also shuts itself down by NUT's own rules. |
-| **Linux / Proxmox** | `apt install nut`, `driver = usbhid-ups` and `port = auto` in `ups.conf`, `MODE=netserver` and `LISTEN 0.0.0.0` so Home Assistant can read it. |
+| **A Proxmox host** (the router box) | `netmon/proxmox-host.sh --ups-server --ups-name w150` sets up NUT there, readable by Home Assistant and netmon, and shuts the host (OPNsense first) down on low battery. |
+| **Linux** | `apt install nut`, `driver = usbhid-ups` and `port = auto` in `ups.conf`, `MODE=netserver` and `LISTEN 0.0.0.0` so Home Assistant can read it. |
 
 Then in Home Assistant: **Settings → Devices & services → Add integration → Network UPS
 Tools**, with that machine's address. It makes sensors such as *Battery charge*, *Battery
