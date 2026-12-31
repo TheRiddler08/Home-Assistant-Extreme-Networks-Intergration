@@ -582,3 +582,32 @@ def test_reader_settings_are_checked(tmp_path) -> None:
     with pytest.raises(ConfigError, match="readers must be a list"):
         make_config(tmp_path, DEVICES, server={"readers": "10.10.10.31"})
     assert make_config(tmp_path, DEVICES).server.readers == ()
+
+
+def test_a_switch_on_its_serial_console(tmp_path) -> None:
+    from aerohive_gatekeeper.engine import ssh_client_factory
+
+    port = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_TEST01-if00-port0"
+    summit = {"name": "Summit", "serial_port": port, "username": "admin", "dialect": "exos", "allow": ["switch_ports"]}
+    cfg = make_config(tmp_path, {"summit": summit}, secrets={"devices": {"summit": {"password": ""}}})
+    dev = cfg.devices["summit"]
+    assert dev.serial_port == port and dev.baudrate == 9600 and dev.password is None and dev.where == f"serial console {port}"
+    assert dev.public()["connection"] == "serial"
+    client = ssh_client_factory(tmp_path / "known_hosts")(dev)
+    assert client.is_serial and client._password is None  # no password: the console is logged in without one
+    assert make_config(tmp_path, {"summit": summit}, secrets={}).devices["summit"].password is None  # no secrets entry
+
+    def bad(table: dict[str, Any], secrets: dict[str, Any] | None = None) -> str:
+        with pytest.raises(ConfigError) as err:
+            make_config(tmp_path, {"summit": {**summit, **table}}, secrets=secrets or {})
+        return str(err.value)
+
+    assert "serial_port must be" in bad({"serial_port": "/etc/shadow"})
+    assert "serial_port must be" in bad({"serial_port": "/dev/serial/by-id/../../sda"})
+    assert "not both" in bad({"host": "10.10.10.3"})
+    assert "baudrate" in bad({"baudrate": 1234})
+    assert "a serial console works" in bad({"dialect": "wing", "allow": []})
+    assert "not a key_file" in bad({}, {"devices": {"summit": {"key_file": "/root/k"}}})
+    ssh = {"name": "BR100", "host": "192.168.85.1", "username": "admin", "baudrate": 9600}
+    with pytest.raises(ConfigError, match="baudrate goes with serial_port"):
+        make_config(tmp_path, {"br100": ssh})

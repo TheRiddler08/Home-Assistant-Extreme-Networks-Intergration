@@ -17,10 +17,20 @@ config.toml::
     max_changes_per_hour = 60
     max_changes_per_minute = 20
 
+    [devices.summit]                       # a switch on its serial console (USB-serial adapter)
+    name = "Summit X450e"
+    serial_port = "/dev/serial/by-id/usb-FTDI_..."   # instead of host
+    baudrate = 9600
+    username = "admin"
+    dialect = "exos"
+
 secrets.toml::
 
     [devices.br100]
     password = "..."                       # or key_file = "/etc/aerohive-gatekeeper/keys/br100"
+
+    [devices.summit]
+    password = ""                          # a console login may have no password
 """
 
 from __future__ import annotations
@@ -47,6 +57,8 @@ DEFAULT_READER_REQUESTS_PER_MINUTE = 120
 STATE_DIR = Path("/var/lib/aerohive-gatekeeper")
 APPROVALS_DIR = Path("/var/lib/aerohive-gatekeeper-approvals")
 DEVICE_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+SERIAL_PORT_RE = re.compile(r"^/dev/(?:tty(?:USB|ACM|S)\d{1,3}|serial/by-(?:id|path)/[A-Za-z0-9._:+-]{1,200})$")
+BAUDRATES = (9600, 19200, 38400, 57600, 115200)
 DIALECTS = (policy.DIALECT_HIVEOS, policy.DIALECT_EXOS, policy.DIALECT_SWITCH, policy.DIALECT_WING)
 
 
@@ -69,6 +81,13 @@ class DeviceConfig:
     key_file: str | None = None
     approve: frozenset[str] = frozenset()
     max_changes_per_minute: int = DEFAULT_MAX_CHANGES_PER_MINUTE
+    serial_port: str | None = None  # a serial console instead of SSH (host is then just a label)
+    baudrate: int = 9600
+
+    @property
+    def where(self) -> str:
+        """Where the device is reached, for messages."""
+        return f"serial console {self.serial_port}" if self.serial_port else f"{self.host}:{self.port}"
 
     def public(self) -> dict[str, Any]:
         """What Home Assistant may see: no username, password or key."""
@@ -77,6 +96,7 @@ class DeviceConfig:
             "name": self.name,
             "host": self.host,
             "dialect": self.dialect,
+            "connection": "serial" if self.serial_port else "ssh",
             "allow": sorted(self.allow),
             "approve": sorted(self.approve),
             "read_only": self.read_only,
@@ -202,9 +222,22 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
             raise ConfigError(f"{where} must be a table")
         _expect(
             table,
-            {"name", "host", "port", "username", "allow", "approve", "max_changes_per_hour", "max_changes_per_minute", "read_only", "dialect"},
+            {"name", "host", "port", "username", "allow", "approve", "max_changes_per_hour", "max_changes_per_minute", "read_only", "dialect",
+             "serial_port", "baudrate"},
             where,
-        )
+        )  # fmt: skip
+        serial_port = table.get("serial_port")
+        if serial_port is not None:
+            if not isinstance(serial_port, str) or not SERIAL_PORT_RE.match(serial_port):
+                raise ConfigError(f"{where} serial_port must be like /dev/ttyUSB0 or /dev/serial/by-id/usb-FTDI_...")
+            if "host" in table or "port" in table:
+                raise ConfigError(f"{where}: give either serial_port or host (and port), not both")
+            if dialect_value := table.get("dialect"):
+                if dialect_value not in (policy.DIALECT_EXOS, policy.DIALECT_SWITCH, policy.DIALECT_HIVEOS):
+                    raise ConfigError(f"{where}: a serial console works for hiveos, exos and switch devices")
+        baudrate = table.get("baudrate", 9600)
+        if baudrate not in BAUDRATES or serial_port is None and "baudrate" in table:
+            raise ConfigError(f"{where} baudrate goes with serial_port and is one of {', '.join(map(str, BAUDRATES))}")
         allow = table.get("allow", [])
         if not isinstance(allow, list) or any(a not in policy.CATEGORIES for a in allow):
             raise ConfigError(f"{where} allow may only list: {', '.join(policy.CATEGORIES)}")
@@ -227,12 +260,17 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
         _expect(secret, {"password", "key_file"}, f"secrets.toml {where}")
         password = secret.get("password")
         key_file = secret.get("key_file")
-        if not password and not key_file:
+        if serial_port is not None:
+            if key_file:
+                raise ConfigError(f"secrets.toml {where}: a serial console takes a password (or none), not a key_file")
+            if password is not None and not isinstance(password, str):
+                raise ConfigError(f"secrets.toml {where} password must be text")
+        elif not password and not key_file:
             raise ConfigError(f"secrets.toml {where} needs a password or a key_file")
         devices[dev_id] = DeviceConfig(
             id=dev_id,
             name=_str(table.get("name", dev_id), f"{where} name"),
-            host=_str(table.get("host"), f"{where} host"),
+            host=f"serial:{serial_port}" if serial_port else _str(table.get("host"), f"{where} host"),
             port=_int(table.get("port", 22), f"{where} port", 1, 65535),
             username=_str(table.get("username"), f"{where} username"),
             allow=frozenset(allow),
@@ -247,6 +285,8 @@ def parse(raw: dict[str, Any], secrets: dict[str, Any], config_dir: Path = CONFI
             ),
             password=_str(password, f"secrets.toml {where} password") if password else None,
             key_file=_str(key_file, f"secrets.toml {where} key_file") if key_file else None,
+            serial_port=serial_port,
+            baudrate=baudrate,
         )
     for dev_id in dev_secrets:
         if dev_id not in devices:

@@ -91,12 +91,17 @@ web_port = 8081
 #max_changes_per_hour = 30
 #max_changes_per_minute = 10
 
+# A switch managed on its serial console (a USB-serial adapter plugged into this machine):
+# serial_port instead of host. Use the /dev/serial/by-id/... name (ls /dev/serial/by-id/), which
+# stays the same when other USB devices are plugged in. Its login goes in secrets.toml as usual;
+# password = "" if the console has none.
 #[devices.summit]
 #name = "Summit X450e"
-#host = "10.10.10.3"
+#serial_port = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_XXXXXXXX-if00-port0"
+#baudrate = 9600
 #username = "admin"
 #dialect = "exos"
-#allow = ["switch_ports", "poe", "restart"]
+#allow = ["switch_ports", "poe", "vlans", "restart"]
 #approve = ["restart"]
 #max_changes_per_hour = 60
 

@@ -273,10 +273,14 @@ class Gatekeeper:
 
 
 def ssh_client_factory(known_hosts: os.PathLike[str]) -> ClientFactory:
-    """Real device sessions: host keys must be in the gatekeeper's known_hosts file."""
+    """Real device sessions: host keys must be in the gatekeeper's known_hosts file (serial consoles have none)."""
     import asyncssh
 
     def factory(cfg: DeviceConfig) -> Any:
+        if cfg.serial_port:  # its console cable: no network, so no host key to check
+            return client_mod.AerohiveClient(
+                cfg.host, cfg.port, cfg.username, cfg.password or None, serial_port=cfg.serial_port, baudrate=cfg.baudrate
+            )
         key = asyncssh.read_private_key(cfg.key_file) if cfg.key_file else None
         return client_mod.AerohiveClient(cfg.host, cfg.port, cfg.username, cfg.password, client_key=key, known_hosts=str(known_hosts))
 

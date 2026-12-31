@@ -5,6 +5,13 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 
 ## [Unreleased]
 
+### Added
+- **Gatekeeper 0.5.0: switches on their serial console.** A device can be given `serial_port`
+  (a USB-serial adapter, e.g. `/dev/serial/by-id/usb-FTDI_...`) instead of `host`, so the Summit
+  X450e's console cable plugs into the gatekeeper instead of Home Assistant. The installer lets
+  the service open USB-serial adapters (and nothing else new); `trust` skips them. See
+  [gatekeeper/README.md](gatekeeper/README.md#a-switch-on-its-serial-console).
+
 ## [0.33.0] - 2026-12-29
 
 ### Added

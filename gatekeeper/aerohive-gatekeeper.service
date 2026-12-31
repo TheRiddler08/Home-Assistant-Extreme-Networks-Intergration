@@ -29,7 +29,13 @@ AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
-PrivateDevices=yes
+# No devices but the basic ones, plus USB-serial adapters for switches managed on their console
+# (the dialout group owns them).
+PrivateDevices=no
+DevicePolicy=closed
+DeviceAllow=char-ttyUSB rw
+DeviceAllow=char-ttyACM rw
+SupplementaryGroups=dialout
 PrivateUsers=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes

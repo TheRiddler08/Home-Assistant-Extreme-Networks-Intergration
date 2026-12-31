@@ -114,6 +114,9 @@ def cmd_trust(args: argparse.Namespace) -> None:
         dev = cfg.devices.get(dev_id)
         if dev is None:
             sys.exit(f"No device '{dev_id}' in the settings")
+        if dev.serial_port:
+            print(f"{dev.name}: on its serial console ({dev.serial_port}), no SSH key to record")
+            continue
         entry = dev.host if dev.port == 22 else f"[{dev.host}]:{dev.port}"
         lines = [line for line in lines if line.split(" ", 1)[0] != entry]
         key = asyncio.run(_fetch_host_key(dev.host, dev.port))
@@ -138,7 +141,7 @@ def cmd_check(args: argparse.Namespace) -> None:
     for dev in cfg.devices.values():
         allow = "nothing (read_only = true)" if dev.read_only else (", ".join(sorted(dev.allow)) or "nothing (read only)")
         approve = ", ".join(sorted(dev.approve)) or "nothing"
-        print(f"- {dev.id}: {dev.name} at {dev.host}:{dev.port} ({dev.dialect}); changes allowed: {allow}; "
+        print(f"- {dev.id}: {dev.name} at {dev.where} ({dev.dialect}); changes allowed: {allow}; "
               f"waiting for your approval: {approve}; at most {dev.max_changes_per_minute or 'unlimited'} a minute "
               f"and {dev.max_changes_per_hour or 'unlimited'} an hour")  # fmt: skip
     alerts = cfg.alerts

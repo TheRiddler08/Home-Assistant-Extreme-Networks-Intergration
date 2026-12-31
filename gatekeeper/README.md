@@ -149,6 +149,22 @@ there); it still can't change the router.
 
 To upgrade, `git pull` and run the installer again: it keeps your settings, logins and keys.
 
+## A switch on its serial console
+
+A switch you manage only over its console cable (such as the Summit X450e on a USB-serial adapter)
+plugs into the gatekeeper instead of into Home Assistant:
+
+1. On a Proxmox VM, pass the adapter through. On the Proxmox host, find it with `lsusb` (an FTDI
+   adapter shows as `0403:6001`) and run `qm set <vmid> -usb0 host=0403:6001`, then restart the VM.
+2. In the VM, `ls /dev/serial/by-id/` shows its name. Run the installer again (it lets the service
+   open USB-serial adapters), then add the switch with `serial_port` instead of `host` (see
+   `config.example.toml`) and its console login in `secrets.toml` (`password = ""` if it has none).
+3. `sudo aerohive-gatekeeper check`, `sudo systemctl restart aerohive-gatekeeper`, then in Home
+   Assistant remove the switch's direct (serial) entry and add it **Through a gatekeeper**.
+
+Only one program can use the console at a time: unplug it from Home Assistant first. There's no SSH
+key to record for it (`trust` skips it).
+
 ## What protects the gatekeeper itself
 
 - Device passwords live in `/etc/aerohive-gatekeeper/secrets.toml`, readable by root only, and are
@@ -167,8 +183,8 @@ To upgrade, `git pull` and run the installer again: it keeps your settings, logi
   limits. Put anything that matters under `approve`.
 - Whoever gets root on the gatekeeper has the device passwords. Keep it updated and reachable only
   from your computer.
-- Devices managed over SSH only: Aerohive access points and branch routers (HiveOS), ExtremeXOS
-  switches and SR switches. OpenWrt and UniFi still connect from Home Assistant directly.
+- Devices managed over SSH or a serial console only: Aerohive access points and branch routers
+  (HiveOS), ExtremeXOS switches and SR switches. OpenWrt and UniFi still connect from Home Assistant directly.
 - Restoring a saved configuration is refused (it would replace everything at once). First-time
   setup of a switch's management address, routes and time servers is refused too; do those on the
   device itself.

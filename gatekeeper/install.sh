@@ -85,7 +85,7 @@ install -d -o root -g "$SVC_USER" -m 0750 "$APPROVALS"
 say "Python environment"
 [ -x "$APP/venv/bin/python" ] || python3 -m venv "$APP/venv"
 "$APP/venv/bin/pip" install -q --upgrade pip
-"$APP/venv/bin/pip" install -q --upgrade "aiohttp>=3.9,<4" "asyncssh>=2.21,<3" "bcrypt>=4,<6"
+"$APP/venv/bin/pip" install -q --upgrade "aiohttp>=3.9,<4" "asyncssh>=2.21,<3" "bcrypt>=4,<6" "pyserial-asyncio-fast>=0.11"
 
 say "Gatekeeper code (owned by root, read-only for the service)"
 rm -rf "$APP/app.new" && install -d -m 0755 "$APP/app.new/aerohive_core"
@@ -125,6 +125,16 @@ fi
 chown root:root "$CONF/secrets.toml"; chmod 0600 "$CONF/secrets.toml"
 [ -f "$CONF/known_hosts" ] || : > "$CONF/known_hosts"
 chown root:"$SVC_USER" "$CONF/known_hosts"; chmod 0644 "$CONF/known_hosts"
+
+say "USB-serial adapters (switches managed on their console)"
+# The service runs in its own user namespace, so it reaches the adapter as its owner, not by group.
+cat > /etc/udev/rules.d/60-aerohive-gatekeeper-serial.rules <<UDEV
+# Set by the Aerohive gatekeeper installer: USB-serial adapters belong to the gatekeeper service.
+SUBSYSTEM=="tty", KERNEL=="ttyUSB[0-9]*|ttyACM[0-9]*", OWNER="$SVC_USER", GROUP="dialout", MODE="0660"
+UDEV
+udevadm control --reload 2>/dev/null || true
+udevadm trigger --subsystem-match=tty 2>/dev/null || true
+ls /dev/serial/by-id/ 2>/dev/null | sed 's|^|Serial adapter: /dev/serial/by-id/|' || true
 
 say "Service"
 install -o root -g root -m 0644 "$SRC/gatekeeper/aerohive-gatekeeper.service" /etc/systemd/system/aerohive-gatekeeper.service
