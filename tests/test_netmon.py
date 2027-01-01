@@ -471,3 +471,15 @@ def test_demo_builds() -> None:
     assert {u["name"] for u in snap["ups"]} == {"vertiv", "w150"}
     assert snap["proxmox"]["tiny"]["guests"][0]["name"] == "opnsense"
     json.dumps(snap, allow_nan=False)
+
+
+def test_dashboard_site_only_with_a_login(tmp_path) -> None:
+    """Caddy refuses an empty login list, which would also take the gatekeeper's page down."""
+    from netmon.__main__ import NO_SITE, write_caddy_site
+
+    template, target = tmp_path / "caddy-site", tmp_path / "netmon.caddy"
+    template.write_text("https://10.10.10.30:443 {\n}\n")
+    write_caddy_site(True, template, target)
+    assert target.read_text() == template.read_text()
+    write_caddy_site(False, template, target)
+    assert target.read_text() == NO_SITE and not (tmp_path / "netmon.new").exists()

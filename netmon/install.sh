@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install or upgrade netmon on Ubuntu Server 24.04 LTS or newer: a small Proxmox VM with the UPS's
-# USB cable passed through to it.
+# USB cable passed through to it. It can share the gatekeeper's VM: it then sits beside the
+# gatekeeper, with its own user and page, and reads devices through it on 127.0.0.1.
 #
 #   sudo ./netmon/install.sh --ha-ip 10.10.10.20 [--proxmox-ip 10.10.10.10] [--admin-ip 10.10.10.41]
 #        [--web-ip 10.10.10.31] [--web-port 443] [--allow 10.10.10.0/24] [--ups-name vertiv] [--no-ups]
@@ -45,7 +46,7 @@ while [ $# -gt 0 ]; do
     --ups-name) UPS_NAME="${2:-}"; shift 2 ;;
     --no-ups) WITH_UPS=0; shift ;;
     --no-ssh-hardening) HARDEN_SSH=0; shift ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
@@ -55,8 +56,12 @@ done
 [ "${ID:-}" = "ubuntu" ] || die "this script is for Ubuntu Server (found ${PRETTY_NAME:-unknown})"
 python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || die "this needs Ubuntu 24.04 LTS or newer"
 [ -d "$SRC/netmon/netmon" ] && [ -f "$SRC/custom_components/aerohive_local/parsers.py" ] || die "run it from the repository (netmon/install.sh)"
-if [ -f /etc/caddy/Caddyfile ] && grep -q 'aerohive-gatekeeper' /etc/caddy/Caddyfile; then
-  die "this machine is the gatekeeper: put netmon on its own VM, so the gatekeeper keeps holding only the device passwords"
+# On the gatekeeper's own VM, netmon goes beside it: its own service user, its own Caddy site,
+# and it reads devices through the gatekeeper on 127.0.0.1 (the gatekeeper's readers).
+ON_GATEKEEPER=0
+if [ -d /etc/aerohive-gatekeeper ] || { [ -f /etc/caddy/Caddyfile ] && grep -q 'aerohive-gatekeeper' /etc/caddy/Caddyfile; }; then
+  ON_GATEKEEPER=1
+  echo "The gatekeeper is on this machine: netmon goes beside it and leaves its settings, logins and page alone."
 fi
 
 valid_ip() { python3 -c 'import ipaddress,sys; ipaddress.ip_address(sys.argv[1])' "$1" 2>/dev/null; }
@@ -209,7 +214,10 @@ chmod 0755 /usr/local/bin/netmon
 
 say "Settings"
 if [ ! -f "$CONF/config.toml" ]; then
-  sed "s/name = \"vertiv\"/name = \"$UPS_NAME\"/; s/address = \"10.10.10.31\"/address = \"$WEB_IP\"/" "$SRC/netmon/config.example.toml" > "$CONF/config.toml"
+  GK_URL='http:\/\/10.10.10.30:8443'
+  [ "$ON_GATEKEEPER" -eq 0 ] || GK_URL="http:\/\/127.0.0.1:$(sed -n 's/^port *= *\([0-9]*\).*/\1/p' /etc/aerohive-gatekeeper/config.toml 2>/dev/null | head -n1 | grep . || echo 8443)"
+  sed "s/name = \"vertiv\"/name = \"$UPS_NAME\"/; s/address = \"10.10.10.31\"/address = \"$WEB_IP\"/; s/^url = \"http:\/\/10.10.10.30:8443\"/url = \"$GK_URL\"/" \
+    "$SRC/netmon/config.example.toml" > "$CONF/config.toml"
   echo "Made $CONF/config.toml: put your own machines and links there."
 else
   echo "Kept your $CONF/config.toml."
@@ -229,8 +237,8 @@ if netmon check >/dev/null 2>&1; then systemctl restart netmon; echo "Started.";
 say "Dashboard page (Caddy, user name and password)"
 USERS=/etc/caddy/netmon-users
 [ -f "$USERS" ] || install -o root -g caddy -m 0640 /dev/null "$USERS"
-if [ -f /etc/caddy/Caddyfile ] && ! grep -q 'netmon' /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-netmon; fi
-cat > /etc/caddy/Caddyfile <<CADDY
+# The site itself: netmon web-user puts it in /etc/caddy/netmon.caddy once a login exists.
+cat > "$CONF/caddy-site" <<CADDY
 # Set by the netmon installer: the dashboard, on $WEB_IP only.
 # Logins: sudo netmon web-user NAME   (remove one with --remove)
 https://$WEB_IP:$WEB_PORT {
@@ -246,10 +254,28 @@ https://$WEB_IP:$WEB_PORT {
 	reverse_proxy 127.0.0.1:8090
 }
 CADDY
+chmod 0644 "$CONF/caddy-site"
+if [ -s "$USERS" ]; then cp "$CONF/caddy-site" /etc/caddy/netmon.caddy; else
+  echo "# netmon: no login yet, so no page. sudo netmon web-user NAME" > /etc/caddy/netmon.caddy; fi
+chmod 0644 /etc/caddy/netmon.caddy
+if [ "$ON_GATEKEEPER" -eq 1 ]; then
+  grep -qxF 'import /etc/caddy/netmon.caddy' /etc/caddy/Caddyfile || echo 'import /etc/caddy/netmon.caddy' >> /etc/caddy/Caddyfile
+else
+  if [ -f /etc/caddy/Caddyfile ] && ! grep -q 'netmon' /etc/caddy/Caddyfile; then cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-netmon; fi
+  printf '# Set by the netmon installer.\nimport /etc/caddy/netmon.caddy\n' > /etc/caddy/Caddyfile
+fi
 systemctl enable caddy >/dev/null 2>&1 || true
-if [ -s "$USERS" ]; then systemctl reload-or-restart caddy; WEB_MSG="Kept the existing logins."; else
-  systemctl stop caddy 2>/dev/null || true
-  WEB_MSG="Set a login first:  sudo netmon web-user YOURNAME   (Caddy starts then)"; fi
+if [ -s "$USERS" ]; then
+  if caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null 2>&1; then
+    systemctl reload-or-restart caddy; WEB_MSG="Kept the existing logins."
+  else
+    WEB_MSG="Caddy doesn't accept its settings yet: see sudo caddy validate --config /etc/caddy/Caddyfile"
+    [ "$ON_GATEKEEPER" -eq 0 ] || WEB_MSG="$WEB_MSG (the gatekeeper's page needs a login too: sudo aerohive-gatekeeper web-user NAME)"
+  fi
+else
+  WEB_MSG="Set a login first:  sudo netmon web-user YOURNAME"
+  [ "$ON_GATEKEEPER" -eq 1 ] || systemctl stop caddy 2>/dev/null || true
+fi
 
 say "Firewall"
 ufw --force default deny incoming >/dev/null
@@ -283,7 +309,9 @@ systemctl enable --now unattended-upgrades >/dev/null 2>&1 || true
 say "SSH logins"
 has_key=0
 for d in /root /home/*; do [ -s "$d/.ssh/authorized_keys" ] && has_key=1; done
-if [ "$HARDEN_SSH" -eq 1 ] && [ "$has_key" -eq 1 ]; then
+if [ -f /etc/ssh/sshd_config.d/10-aerohive-gatekeeper.conf ]; then
+  echo "SSH is already set up by the gatekeeper's installer; left as it is."
+elif [ "$HARDEN_SSH" -eq 1 ] && [ "$has_key" -eq 1 ]; then
   cat > /etc/ssh/sshd_config.d/10-netmon.conf <<'SSHD'
 # Set by the netmon installer: keys only, no root login.
 PermitRootLogin no
@@ -302,6 +330,13 @@ else
   echo "SSH passwords are still allowed: no SSH key is set up here yet (or --no-ssh-hardening)."
 fi
 
+if [ "$ON_GATEKEEPER" -eq 1 ]; then
+  READER_HINT="add  readers = [\"127.0.0.1\"]  under [server] in
+    /etc/aerohive-gatekeeper/config.toml, then: sudo aerohive-gatekeeper check && sudo systemctl restart aerohive-gatekeeper"
+else
+  READER_HINT="on the gatekeeper add  readers = [\"$WEB_IP\"]
+    under [server] in /etc/aerohive-gatekeeper/config.toml (or run its installer again with --reader-ip $WEB_IP), then restart it."
+fi
 NUT_PART=""
 if [ "$WITH_UPS" -eq 1 ]; then
   NUT_PART="
@@ -320,9 +355,7 @@ $NUT_PART
  1. Put your machines, links and UPSes in $CONF/config.toml, and the read-only OPNsense key and
     Proxmox tokens in $CONF/secrets.toml (or delete those parts). Then:
       sudo netmon check && sudo systemctl restart netmon
- 2. To show switch and access point ports, let this machine read through the gatekeeper: on the
-    gatekeeper add  readers = ["$WEB_IP"]  under [server] in /etc/aerohive-gatekeeper/config.toml
-    (or run its installer again with --reader-ip $WEB_IP), then restart it.
+ 2. To show switch and access point ports, let netmon read through the gatekeeper: $READER_HINT
  3. Dashboard: https://$WEB_IP:$WEB_PORT  (from ${ALLOW[*]:-nowhere yet})
     $WEB_MSG
     Your browser warns about the certificate the first time: Caddy made it on this machine.

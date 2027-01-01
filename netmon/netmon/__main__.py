@@ -19,6 +19,20 @@ from .config import CONFIG_DIR, ConfigError, load
 
 WEB_USERS_FILE = Path("/etc/caddy/netmon-users")
 CADDYFILE = Path("/etc/caddy/Caddyfile")
+CADDY_SITE = Path("/etc/caddy/netmon.caddy")  # imported by the Caddyfile (which may also hold the gatekeeper's page)
+SITE_TEMPLATE = CONFIG_DIR / "caddy-site"  # written by the installer: the dashboard's site block
+NO_SITE = "# netmon: no login yet, so no page. sudo netmon web-user NAME\n"
+
+
+def write_caddy_site(has_users: bool, template: Path | None = None, target: Path | None = None) -> None:
+    """The dashboard's Caddy site exists only while it has a login: Caddy refuses a login list
+    with nobody in it, and on the gatekeeper's machine that would take the gatekeeper's page down too."""
+    template, target = template or SITE_TEMPLATE, target or CADDY_SITE
+    text = template.read_text(encoding="utf-8") if has_users and template.exists() else NO_SITE
+    tmp = target.with_suffix(".new")
+    tmp.write_text(text, encoding="utf-8")
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, target)
 WEB_USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 MIN_WEB_PASSWORD = 10
 
@@ -129,13 +143,13 @@ def cmd_web_user(args: argparse.Namespace) -> None:
 
         os.chown(tmp, 0, grp.getgrnam("caddy").gr_gid)
     os.replace(tmp, WEB_USERS_FILE)
+    write_caddy_site(bool(users))
     if not users:
-        print("No users are left, so nobody can open the dashboard.")
-        subprocess.run(["systemctl", "stop", "caddy"], check=False)
-        return
+        print("No users are left, so the dashboard page is off.")
     check = subprocess.run(["caddy", "validate", "--config", str(CADDYFILE), "--adapter", "caddyfile"], capture_output=True, text=True, check=False)
     if check.returncode != 0:
-        sys.exit(f"Caddy doesn't accept its settings now:\n{check.stderr.strip()[-800:]}")
+        hint = "\nIf this machine is also the gatekeeper, its page needs a login too: sudo aerohive-gatekeeper web-user NAME"
+        sys.exit(f"Caddy doesn't accept its settings now:\n{check.stderr.strip()[-800:]}{hint if Path('/etc/aerohive-gatekeeper').exists() else ''}")
     subprocess.run(["systemctl", "reload-or-restart", "caddy"], check=False)
 
 

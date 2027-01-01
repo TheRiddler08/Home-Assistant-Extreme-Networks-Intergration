@@ -6,6 +6,13 @@ GitHub releases start at 0.6.0. Earlier versions were installed from the branch.
 ## [Unreleased]
 
 ### Added
+- **netmon can share the gatekeeper's VM.** Its installer sees the gatekeeper and goes beside it:
+  its own user and Caddy site, reading devices through the gatekeeper on 127.0.0.1, and leaving the
+  gatekeeper's settings, logins, page and SSH settings alone. The dashboard's site exists only while
+  it has a login, so an empty login list can't take the gatekeeper's page down. The gatekeeper's
+  installer keeps netmon's page when it runs again.
+
+### Added
 - **Gatekeeper 0.5.0: switches on their serial console.** A device can be given `serial_port`
   (a USB-serial adapter, e.g. `/dev/serial/by-id/usb-FTDI_...`) instead of `host`, so the Summit
   X450e's console cable plugs into the gatekeeper instead of Home Assistant. The installer lets

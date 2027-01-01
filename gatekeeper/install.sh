@@ -170,6 +170,8 @@ https://$WEB_IP:$WEB_PORT {
 	reverse_proxy 127.0.0.1:8081
 }
 CADDY
+# The monitoring dashboard (netmon/) may share this machine: keep its page.
+[ ! -f /etc/caddy/netmon.caddy ] || echo "import /etc/caddy/netmon.caddy" >> /etc/caddy/Caddyfile
 systemctl enable caddy >/dev/null 2>&1 || true
 if [ -s "$USERS" ]; then
   systemctl reload caddy 2>/dev/null || systemctl restart caddy

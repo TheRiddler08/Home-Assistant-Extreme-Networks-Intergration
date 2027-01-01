@@ -21,13 +21,30 @@ Vertiv UPS ──USB──▶     │  netmon VM ── NUT ──▶ Home Assis
 WalleCube W150 ──USB──▶ router box (Proxmox, OPNsense VM): NUT there ──▶ netmon and Home Assistant
 ```
 
-## Why its own VM, and not the gatekeeper
+## Its own VM, or the gatekeeper's
 
-The gatekeeper holds every device password, so it stays as small as it is: one job, nothing else
-listening. netmon holds **no device passwords**. It reads switches and access points *through* the
-gatekeeper as a read-only address (`readers` in the gatekeeper's settings): the gatekeeper passes on
-its `show ...` reads and refuses everything else from it, so someone who got into netmon still
-couldn't change a thing. Its OPNsense key and Proxmox token can only look as well.
+Both work; the installer sees which.
+
+| | Its own VM | On the gatekeeper's VM |
+| --- | --- | --- |
+| Machines to look after | one more | none more |
+| Memory and disk | its own (1 CPU, 1 GB, 10 GB) | about 100 MB of memory and 200 MB of disk beside the gatekeeper |
+| The gatekeeper's job | unchanged: passwords and nothing else listening | also a web page and NUT on the machine that holds the passwords |
+| Reads devices | through the gatekeeper from its address (`readers`) | through the gatekeeper on 127.0.0.1 (`readers = ["127.0.0.1"]`) |
+| UPS cable | into the Proxmox host that runs this VM | into the Proxmox host that runs the gatekeeper's VM |
+
+Either way netmon holds **no device passwords**: it runs as its own user, reads switches and access
+points *through* the gatekeeper as a read-only address, and the gatekeeper refuses everything else
+from it. Its OPNsense key and Proxmox token can only look as well.
+
+On the gatekeeper's VM the installer leaves the gatekeeper's settings, logins and page alone. The
+two pages are separate Caddy sites (the gatekeeper's on port 9443, netmon's on 443), each with its
+own logins. Caddy starts only once both have a login:
+
+```sh
+sudo aerohive-gatekeeper web-user <your name>
+sudo netmon web-user <your name>
+```
 
 ## What's safe to open from where
 
@@ -41,8 +58,11 @@ couldn't change a thing. Its OPNsense key and Proxmox token can only look as wel
 
 ### 1. The VM (on the Proxmox host the Vertiv UPS powers)
 
-Make a VM with **Ubuntu Server 24.04 LTS** (1 CPU, 1 GB of memory, 8 GB of disk), a fixed
-address (for example 10.10.10.31), and your SSH key. Plug the UPS's **USB-B port on the back** into
+On the gatekeeper's VM, skip making one: plug the UPS into the Proxmox host that runs the
+gatekeeper's VM and use that VM's id below. Otherwise make a VM with **Ubuntu Server 24.04 LTS**
+(1 CPU, 1 GB of memory, 10 GB of disk), a fixed address (for example 10.10.10.31), and your SSH key.
+Check first that the Proxmox storage has room (`lvs`: `data` well under 100%); a full pool pauses
+every VM on it. Plug the UPS's **USB-B port on the back** into
 that Proxmox host (the USB-A and USB-C ports on the front only charge phones).
 
 On the Proxmox host, as root, from a copy of this repository:
@@ -106,7 +126,7 @@ UPS's sensors.
 On the gatekeeper, add netmon under `[server]` in `/etc/aerohive-gatekeeper/config.toml`, then restart:
 
 ```toml
-readers = ["10.10.10.31"]
+readers = ["10.10.10.31"]      # on the gatekeeper's own VM: ["127.0.0.1"]
 ```
 
 or run the gatekeeper's installer again with `--reader-ip 10.10.10.31` (it also opens its firewall
